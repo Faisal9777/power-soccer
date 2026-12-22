@@ -82,8 +82,6 @@ func push_input_batch(inputs: Array) -> void:
 		var input: Dictionary = item
 		var seq := int(input.get("seq", -1))
 		
-		if item.get("debug"):
-				print("saved iinput buffer, current seq is: ", last_processed_seq)
 
 		if seq <= last_processed_seq or queued_sequences.has(seq):
 			#if item.get("debug"):
@@ -92,6 +90,8 @@ func push_input_batch(inputs: Array) -> void:
 
 		queued_sequences[seq] = true
 		_queue.append(input)
+	if GameState.is_debug:
+		print("saved input buffer, the size  of the que: ", _queue.size())
 
 	#_queue.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		#return int(a.get("seq", -1)) < int(b.get("seq", -1))
@@ -136,6 +136,10 @@ func _held_or_empty() -> Dictionary:
 	#return current_input
 
 func get_input() -> Dictionary:
+	
+	if GameState.is_debug:
+		print("saved input buffer, the que has inputs: ", _queue.size())
+	
 	if _queue.is_empty():
 		return {}
 

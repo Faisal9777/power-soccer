@@ -71,9 +71,7 @@ func process_input(cmd: Dictionary, peer_id : int) -> void:
 
 func process_input_dictionary(msg : int, value : Dictionary) -> void:
 	if msg == NetCodes.Msg.GAME_BEGIN:
-		#_game.start_game(value)
-		LoadingUI.hide_loading()
-		p_controller.start_process()
+		_game.on_game_ready.connect(_on_game_ready)
 		_game.start_game(value)
 	
 	elif msg == NetCodes.Msg.INIT_BEGIN:
@@ -90,8 +88,9 @@ func process_input_dictionary(msg : int, value : Dictionary) -> void:
 		var state_info = value.get("value")
 		StateHandler.change_state(state_info.get("state"), state_info.get("state_data"))
 
-func handle_data(value):
+func handle_data(value) -> StateResponse:
 	process_input_dictionary(value.get("message"), value.get("value"))
+	return StateResponse.success()
 
 # ---------- Public API (call these from your world/spawner) ----------
 func set_players(players: Dictionary) -> void:
@@ -102,7 +101,7 @@ func register_player(peer_id: int, player: Node) -> void:
 
 func submit_input(input):
 	#return
-	_send_network_id(_my_id, NetCodes.Msg.INPUTS, input)
+	_send_network_id(p_controller.id, NetCodes.Msg.INPUTS, input)
 
 # ---------- Snapshot receive entry points ----------
 # Your network endpoint can forward server snapshots into either of these.
@@ -180,6 +179,14 @@ func _physics_process(delta: float) -> void:
 	if p_controller:
 		p_controller.physics_tick(delta)
 
+func _show_game() -> void:
+	LoadingUI.hide_loading()
+	p_controller.start_process()
+
+func _on_game_ready() -> void:
+	_show_game()
+	StateHandler.send_data({"message" : NetCodes.Msg.GAME_READY, "value" : {"id" : multiplayer.get_unique_id()}})
+
 func get_local_controller() -> LocalController:
 	return p_controller
 
@@ -202,11 +209,9 @@ func _store_snapshots(snapshots: Dictionary) -> void:
 		if snap:
 			net_obj.apply_snapshot(snap)
 	current_snapshots = snapshots.get("players")
-	_my_id = p_controller.id
 	for k in current_snapshots.keys():
 		var  entry = current_snapshots[k]
-		var node_id = entry.get("node_id")
-		var node_id_int := int(node_id)
+		var node_id_int := int(k)
 		var c_id = ArrayUtils.find(controllers, node_id_int)
 		var controller = controllers[c_id]
 		if not controller:
@@ -217,6 +222,7 @@ func _store_snapshots(snapshots: Dictionary) -> void:
 		# Prefer server_tick if you add it later; fallback to last_server_seq
 		controller.store_snapshot(snap)
 	#_game.current_state = snapshots.game_state
+	GameState.roster = snapshots.get("roster")
 
 func _resolve_player(id, rec, scene_to_use) -> Node:
 	var world := get_parent()
@@ -248,7 +254,7 @@ func _resolve_players_from_roster(rosters) -> void:
 	for k in rosters.keys():
 		var entry := rosters[k] as Dictionary
 		var peer_id = int(k)
-		var node_id := int(entry.get("node_id"))
+		var node_id := int(entry.get("player_id"))
 		var ppath: NodePath = entry.get("player_path", NodePath(""))
 		var team = entry.get("team")
 		var name = entry.get("name")

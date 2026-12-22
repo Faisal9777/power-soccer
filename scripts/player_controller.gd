@@ -66,7 +66,7 @@ func process_input(delta):
 	if GameState.is_paused:
 		return
 
-	var input = input_buffer.get_input()
+	var input = _generate_input()
 
 	if is_mobile and is_instance_valid(joystick):
 		input["mvx"] = joystick.vector.x
@@ -95,6 +95,7 @@ func process_input(delta):
 	var stored := input.duplicate(true)
 	_pending_inputs.append(stored)
 	
+	
 	_input_sent_times[int(input["seq"])] = Time.get_ticks_msec()   # NEW
 
 	if _pending_inputs.size() > 100:
@@ -120,8 +121,8 @@ func _reconcile_local_best_practice(p: Node3D, snap: Dictionary) -> void:
 		p.global_transform = _snap_to_xform(snap, p)
 	freeze(snap["is_frozen"])
 
-	look_yaw = snap.get("yaw", look_yaw)
-	look_pitch = snap.get("pitch", look_pitch)
+	#look_yaw = snap.get("yaw", look_yaw)
+	#look_pitch = snap.get("pitch", look_pitch)
 
 	var last_server_seq := int(snap.get("seq", -1))
 	

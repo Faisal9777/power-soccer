@@ -20,7 +20,6 @@ var match_config := {
 # config
 var _duration_sec := 180
 var _goal_limit := 0
-var _roster := {}
 var p_controllers : Array = []
 var _end_ms: int = -1             # replicated ALWAYS during prestart
 var _cd_ms: int = -2
@@ -73,17 +72,14 @@ var IS_HOST := GameState.is_host
 const BLUE := Color(0.20, 0.60, 1.00)
 const RED  := Color(1.00, 0.30, 0.30)
 
-func setup(s_cfg: Dictionary, blue: Node3D, red: Node3D, ball_sp: Node3D, scene: Node3D, ingame : Node, 
-roster : Dictionary, controllers) -> void:
+func setup(s_cfg: Dictionary, blue: Node3D, red: Node3D, ball_sp: Node3D, scene: Node3D, ingame : Node, controllers) -> void:
 	_duration_sec = s_cfg.get("duration_sec")
 	_goal_limit = s_cfg.get("goal_limit")
-	_roster = s_cfg.get("roster")
 	spawns_blue  = blue
 	spawns_red   = red
 	ball_spawn   = ball_sp
 	ball_scene  = scene
 	state = ingame
-	_roster = roster
 	p_controllers = controllers
 
 
@@ -152,7 +148,7 @@ func _start_clock_server() -> void:
 	_end_ms = now + _duration_sec * 1000
 	state.time_left_ms = _duration_sec * 1000  # will sync to clients on first tick
 
-func _start_countdown_server() -> void:
+func start_countdown_server() -> void:
 
 	state.is_paused = true
 	state.countdown_started = true
@@ -160,6 +156,7 @@ func _start_countdown_server() -> void:
 	_cd_ms = now + 3* 1000
 	state.countdown_ms = 3  # will sync to clients on first tick
 	_countdown_done = false
+	state.toggle_process(true)
 func _start_game() -> void:
 	_end_ms = Time.get_ticks_msec() + state.time_left_ms
 	state.is_paused = false
@@ -177,7 +174,7 @@ func _set_game() -> void:
 	#
 	#}
 	_position_players2()
-	_start_countdown_server()
+	#_start_countdown_server()
 
 	#_network_endpoint.rpc("receive_network_input_dictionary", NetCodes.Msg.GAME_BEGIN,{})
 
@@ -199,7 +196,6 @@ func _start_match_authoritative(world) -> void:
 	if is_instance_valid(_red_zone):
 		_red_zone.body_entered.connect(_on_score_zone_body_entered.bind("red_goal"))
 	_set_game()
-	state.toggle_process(true)
 	
 
 func _physics_process(delta: float) -> void:
@@ -479,11 +475,6 @@ func _cl_set_game(game : String) -> void:
 	print("_cl_set_game: ", game)
 	print("multiplayer.get_unique_id(): ", multiplayer.get_unique_id())
 	#_game = game
-
-func transmission_completed() -> void:
-	_start_countdown_server()
-	#_game = game
-
 
 	#print("the player with id ", goal_player,
 	  #" goaled who belongs to ", scoring_team,

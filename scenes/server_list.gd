@@ -11,7 +11,7 @@ extends Control
 @onready var has_players_cb = $FilterBox/FilterOptions/HasPlayers
 @onready var private_cb = $FilterBox/FilterOptions/Private
 @onready var public_cb = $FilterBox/FilterOptions/Public
-
+@onready var rejoin_button: Button = $RejoinButton
 
 # Reference to the VBoxContainer
 @onready var server_list = $ScrollContainer/ServerListContainer
@@ -26,6 +26,8 @@ var pending_join_data = null
 var discovery_times := {}
 var filter_lan := true
 var filter_cloud := true
+
+var rejoin_lobby_data = {}
 
 var filter_private := true
 var filter_public := true
@@ -44,6 +46,7 @@ func _ready():
 	session_node.server_found.connect(_on_server_found)
 	session_node.auth_failed.connect(_on_auth_failed)
 	session_node.rejected.connect(_on_rejected)
+	rejoin_button.pressed.connect(_on_rejoin_button_pressed)
 
 	session_node.start_discovery()
 	StateHandler.register_state(self)
@@ -82,7 +85,11 @@ func _on_server_found(data):
 		return  # invalid packet
 	var ping := int(data.get("ping", -1))
 	var ip := String(data.get("ip", ""))
-
+	if data.get("rejoin"):
+		rejoin_lobby_data = data
+		rejoin_button.visible = true
+		return
+	rejoin_button.visible = false
 	if discovery_times.has(ip):
 		ping = Time.get_ticks_msec() - discovery_times[ip]
 
@@ -148,6 +155,12 @@ func _remove_server(key):
 
 
 func _on_connect_button_pressed(data) -> void:
+	_connect(data)
+
+func _on_rejoin_button_pressed() -> void:
+	_connect(rejoin_lobby_data)
+
+func _connect(data) -> void:
 	GameState.reset_lobby()
 	# If server is private → ask password first
 	if not data.get("is_public", true):
@@ -157,7 +170,7 @@ func _on_connect_button_pressed(data) -> void:
 
 	# Public server → join immediately
 	_join_server(data, 0)
-		
+
 func _join_server(data, password):
 	session_node.stop_discovery()
 	session_node.join(data, password)

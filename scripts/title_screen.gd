@@ -31,11 +31,12 @@ var _is_public : bool
 
 const LOBBY_SCENE := "res://scenes/Lobby.tscn"
 
-func handle_data(data):
+func handle_data(data) -> StateResponse:
 	var msg = data.get("message")
 	if msg == NetCodes.state_message.CHANGE_STATE:
 		var state_info = data.get("value")
 		StateHandler.change_state(state_info.get("state"), state_info.get("state_data"))
+	return StateResponse.success()
 
 
 func _ready() -> void:
@@ -370,7 +371,6 @@ func _on_create_server_with_data(name: String, is_public: bool) -> void:
 	session_node.host(name, is_public, "Lobby")
 
 func _on_create_cloud_server_with_data(name: String, is_public: bool) -> void:
-	print("CLOUD SERVER:", name, is_public)
 	_is_public = is_public
 	var session_node = await SessionManager.create_client_session(SCRIPT_PATHS.CLIENT_SESSION)
 	session_node.host_cloud_server(name, is_public)

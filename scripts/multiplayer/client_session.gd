@@ -61,7 +61,7 @@ func change_state(state_info: int):
 		scene_data["next_scene"] = NetCodes.States.LOBBY
 
 func send_data(value):
-	var val = {"message" : NetCodes.message.STATE, "value" : {"value":value}, "is_debug": Input.is_action_pressed("debug")}
+	var val = {"message" : NetCodes.message.STATE, "value" : {"value":value}}
 	var value2 = value.get("value")
 	if value2.get("debug"):
 		print("send_data client session")
@@ -76,7 +76,7 @@ func host_cloud_server(name, is_public):
 	http_service = HttpService.new(self) 
 	Config.load_config() 
 	var url = Config.get_value("cloud_server_endpoint") + ENDPOINTS.CREATE_LOBBY 
-	print("Creating cloud server at: ", url)
+	print("debug client session, Creating cloud server at: ", url)
 	var headers = [
 		"Content-Type: application/json",
 		"Authorization: Bearer " + AuthManager.session_token
@@ -134,7 +134,7 @@ func _on_request_completed(result, response_code, headers, body):
 		_timeout_timer = null
 	if response_code != 200:
 		BlockingOverlay.hide()
-		print("Failed")
+		print("debug cleint session, Failed when performing http")
 		return
 
 	var json = JSON.parse_string(body.get_string_from_utf8())
@@ -147,14 +147,14 @@ func _on_request_completed(result, response_code, headers, body):
 func _on_request_timeout() -> void:
 	BlockingOverlay.hide_overlay()
 	http_service.request_completed.disconnect(_on_request_completed)
-	print("Server creation timed out")
+	print("debug client session, Server creation timed out")
 	# show error to user here
 
 
 func _on_server_found(info):
 	var res = info.get("response")
 	if res == NetCodes.ResponseType.REJOIN:
-		print("Found lobby which was left")
+		info["rejoin"] = true
 	server_found.emit(info)
 
 func _on_discovery_failed(info):

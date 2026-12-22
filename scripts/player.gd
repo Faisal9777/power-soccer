@@ -338,6 +338,7 @@ func apply_snapshot(snap: Dictionary) -> void:
 	velocity = snap["vel"]
 	var yaw := snap.get("yaw", 0) as float
 	var pitch := snap.get("pitch", 0) as float
+	
 	_is_frozen = snap["is_frozen"]
 	set_look_rotation(yaw, pitch)
 	global_transform = snap["global_tansform"]
@@ -617,7 +618,6 @@ func _update_arrow_position(delta: float) -> void:
 	var contact: Vector3 = C  # RMB not held => center of ball
 
 	if _is_aiming():
-		print("[debug] _aim_az=", _aim_az, " _aim_el=", _aim_el)
 		# RMB held: orbit on sphere via local azimuth/elevation (no camera rays)
 		var pivot := get_node_or_null("AimPivot") as Node3D
 		var pivot_pos: Vector3 = pxf.origin

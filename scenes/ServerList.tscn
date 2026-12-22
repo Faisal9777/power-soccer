@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=3 uid="uid://dcy4agh5qcqs7"]
 
-[ext_resource type="Script" uid="uid://de1wwmdpnlt28" path="res://scenes/server_list.gd" id="1_4xksb"]
-[ext_resource type="Script" uid="uid://ceee5sxahoj0d" path="res://scripts/back_button.gd" id="2_jl44o"]
+[ext_resource type="Script" uid="uid://bshgmakepp78j" path="res://scenes/server_list.gd" id="1_4xksb"]
+[ext_resource type="Script" uid="uid://dfamg84qu7ipv" path="res://scripts/back_button.gd" id="2_jl44o"]
 
 [node name="ServerList" type="Control"]
 layout_mode = 3
@@ -104,3 +104,18 @@ anchor_bottom = 0.05
 offset_right = 8.0
 offset_bottom = 8.0
 script = ExtResource("2_jl44o")
+
+[node name="RejoinButton" type="Button" parent="."]
+visible = false
+layout_mode = 1
+anchors_preset = -1
+anchor_left = 0.5
+anchor_top = 0.231
+anchor_right = 0.5
+anchor_bottom = 0.231
+offset_left = -60.0
+offset_top = -43.688
+offset_right = 60.0
+offset_bottom = 43.312
+grow_horizontal = 2
+text = "Rejoin"

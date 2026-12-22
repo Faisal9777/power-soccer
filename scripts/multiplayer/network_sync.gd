@@ -7,6 +7,7 @@ func setup(_session):
 	session = _session
 
 func send_data_id(id, data):
+	debug(data)
 	#if not multiplayer.is_server() and Input.is_action_pressed("debug"):
 		#data["debug"] = Input.is_action_pressed("debug")
 		#print("send data id client debug------------------------------------------------------------------------------------------------------------")
@@ -21,6 +22,7 @@ func send_data_id(id, data):
 	process_data.rpc_id(id, data)
 
 func send_data_id_reliable(id, data):
+	debug(data)
 	#if not multiplayer.is_server() and Input.is_action_pressed("debug"):
 		#data["debug"] = Input.is_action_pressed("debug")
 		#print("send data id client debug------------------------------------------------------------------------------------------------------------")
@@ -49,10 +51,18 @@ func send_data_id_reliable(id, data):
 		#process_data.rpc_id(id, data)
 
 func send_data_all(data):
+	debug(data)
 	rpc("process_data", data)
 
 func send_data_all_reliable(data):
+	debug(data)
 	rpc("process_data_reliable", data)
+
+func debug(data):
+	if not multiplayer.is_server():
+		data["is_debug"] = Input.is_action_pressed("debug")
+		#if Input.is_action_pressed("debug"):
+			#print("nwtwork sync, the debug is true")
 
 @rpc("any_peer", "unreliable")
 func process_data(data):
@@ -81,8 +91,3 @@ func process_data_reliable(data):
 					#print("process_data server debug???????????????????????????????????????????????????????????????????????????????????????????????")
 	if session:
 		session.handle_data(data)
-
-#@rpc("any_peer")
-#func process_data(data):
-	#if session:
-		#session.handle_data(data)

@@ -25,11 +25,11 @@ enum Msg {
 	DISCRETE_INPUTS = 15,
 	AUTH_REQUEST = 16,
 	AUTH_OK = 17,
-	AUTH_FAILED = 18
+	AUTH_FAILED = 18,
+	GAME_READY = 19
 }
 
 enum Lobby_action {
-	READY = 1,
 	KICK = 2,
 	BAN = 3,
 }
@@ -60,7 +60,10 @@ enum state_message {
 	PLAYER_RECONNECT = 17,
 	CHANGE_STATE = 0,
 	STATE = 1,
-	PLAYER_CONNECT = 18
+	PLAYER_CONNECT = 18,
+	PLAYER_DISCONNECT = 22,
+	ROSTER = 20,
+	LOBBY_READY = 21
 }
 
 enum ResponseType{

@@ -46,13 +46,9 @@ var ABILITY_NAME := {
 	"grapple": "Grapple",
 }
 
-func handle_data(data):
+func handle_data(data) -> StateResponse:
 	var msg = data.get("message")
-	if multiplayer.is_server():
-		_handle_lobby_action(msg, data.get("value"))
-	if msg == NetCodes.state_message.CHANGE_STATE:
-		var state_info = data.get("value")
-		StateHandler.change_state(state_info.get("state"), state_info.get("state_data"))
+	return _handle_lobby_action(msg, data.get("value"))
 
 func _get_ability_id(e: Dictionary) -> String:
 	return String(e.get("ability", "grapple"))
@@ -132,6 +128,8 @@ func _ready() -> void:
 # --- Ensure a lobby leader exists (server side) ---
 	if multiplayer.is_server():
 		_ensure_leader_exists()
+		TaskScheduler.schedule(60, _broadcast_roster)
+		print("debug lobby, scheduled roster broadcast")
 		#_broadcast_roster()  # so everyone immediately sees leader + roster
 
 	# --- Buttons + initial state ---
@@ -439,12 +437,29 @@ func _update_start_enabled() -> void:
 
 # -------------------- Lobby flow --------------------
 
-func _handle_lobby_action(msg, data):
-	if msg == NetCodes.Lobby_action.READY:
+func _handle_lobby_action(msg, data) -> StateResponse:
+	if msg == NetCodes.state_message.CHANGE_STATE:
+		StateHandler.change_state(data.get("state"), data.get("state_data"))
+	elif msg == NetCodes.state_message.LOBBY_READY:
 		GameState.roster[data.get("id")]["ready"] = data.get("value")
+	elif msg == NetCodes.state_message.ROSTER:
+		GameState.roster = data.get("roster")
+	if not multiplayer.is_server():
+			return 
 	elif msg == NetCodes.state_message.PLAYER_CONNECT:
+		if GameState.get_lobby_size() == GameState.get_players_connected():
+			return StateResponse.rejected("The lobby is full")
 		var id = data.get("id")
+		GameState.roster[id] = {"name": data.get('name', "Unknown"), "ready": false, "user_id" : data.get("user_id")}
+		print("debug lobby: player connected with id=%s entry=%s" % [id, GameState.roster[id]])
 		StateHandler.send_data_id(id, {"message":NetCodes.state_message.CHANGE_STATE, "value":{"state" : NetCodes.States.LOBBY}})
+	elif msg == NetCodes.state_message.PLAYER_DISCONNECT:
+		var id = data.get("id")
+		var user_id = GameState.roster[id].get("user_id")
+		if GameState.roster.has(id):
+			GameState.roster.erase(id)
+		return StateResponse.success("Success", {"user_id" : user_id})
+	return StateResponse.success()
 
 
 func _submit_name_to_host() -> void:
@@ -458,9 +473,9 @@ func _on_ready_toggle() -> void:
 	ready_btn.text = "Unready" if new_ready else "Ready"
 	var action_val = {"id":SessionManager.session_node.get_session_id(), "value" : new_ready}
 	if multiplayer.is_server():
-		_handle_lobby_action(NetCodes.Lobby_action.READY, action_val)
+		_handle_lobby_action(NetCodes.state_message.LOBBY_READY, action_val)
 	else:
-		var payload = {"message" : NetCodes.Lobby_action.READY, "value" : action_val}
+		var payload = {"message" : NetCodes.state_message.LOBBY_READY, "value" : action_val}
 		StateHandler.send_data(payload)
 	_refresh_ui()
 	_update_start_enabled()
@@ -856,6 +871,13 @@ func _rpc_set_team_size(size: int) -> void:
 		_update_bots_for_team_size()
 
 	_update_start_enabled()
+
+func _broadcast_roster() -> void:
+	var state_data = {"message" : NetCodes.state_message.ROSTER, "value" : 
+		{"roster" : GameState.roster}}
+	
+	StateHandler.send_data(state_data)
+	
 
 func _is_bot_entry(e: Dictionary) -> bool:
 	return bool(e.get("is_bot", false))

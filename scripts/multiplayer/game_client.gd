@@ -1,5 +1,7 @@
 extends Node
 
+signal on_game_ready
+
 var state: Node
 var game : Dictionary = {}
 var _scoreboard_instance: Control
@@ -245,6 +247,8 @@ func _position_players2(game_data) -> void:
 		_init_entry(controller.id, controller.name, controller.team)
 		controller.face_at(ball_position)
 		controller.freeze(pdata.get("freeze", true))
+	
+	on_game_ready.emit()
 	
 
 func _init_entry(pid: int, name: String, team: int) -> void:

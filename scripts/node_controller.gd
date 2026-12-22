@@ -22,7 +22,9 @@ func set_state(data) -> void:
 		input_buffer.seq = data.get("starting_seq")
 
 func process_input(delta):
-	var input = input_buffer.get_input()
+	if GameState.is_paused:
+		return
+	var input = _generate_input()
 	if input.is_empty():
 		return
 	
@@ -46,8 +48,6 @@ func physics_tick(delta: float) -> void:
 func _apply_inputs(input, delta) -> void:
 	# With no newly queued command, preserve the last accepted facing rather than
 	# interpreting an empty packet gap as an explicit yaw/pitch of zero.
-	if not input.is_empty():
-		_generate_facing_direction_with_input(input)
 	var p_input = _get_player_input(input)
 	input.merge(p_input)
 	if not is_frozen:
@@ -62,6 +62,11 @@ func _apply_inputs(input, delta) -> void:
 		player.apply_net_input(input)
 	#if GameState.is_dedicated:
 		#print("node controller, applied input in the server for the player: ", id, " of the seq; ", input.get("seq"))
+
+func _generate_input() -> Dictionary:
+	var input = input_buffer.get_input()
+	_generate_facing_direction_with_input(input)
+	return input
 
 func _get_player_input(input) -> Dictionary:
 	var mov_input = _get_player_movement(input)

@@ -22,7 +22,6 @@ var can_broadcast := false
 var can_world_state_broadcast := true
 var can_track_player := false
 var sync : Node
-var can_other_join := true
 const C = preload("res://scripts/shared/scene.gd")
 const server_phase = {
 	STARTING = "starting",
@@ -78,9 +77,11 @@ func toggle_scene_action(domain, event : int, value):
 	handle_data(scene_data)
 
 func handle_data(data):
+	if data.has("is_debug"):
+		GameState.is_debug = data["is_debug"]
+
 	var msg = data["message"]
 	var value = data.get("value")
-	GameState.is_debug = data.get("is_debug", false)
 	var action = value.get("action")
 	if msg == NetCodes.message.SESSION:
 		if action == NetCodes.session_message.REGISTER_PEER:
@@ -108,6 +109,8 @@ func disable_broadcast():
 func toggle_broadcast(trigger):
 	can_broadcast = trigger
 
+func remove_player(user_id):
+	await _notify_backend(user_id, NetCodes.backend.PLAYER_DISCONNECTED)
 
 func toggle_world_state_broadcast(trigger):
 	can_world_state_broadcast = trigger
@@ -123,10 +126,7 @@ func manage_event(msg) -> void:
 			#SessionManager.change_state(NetCodes.States.LOBBY)
 
 func _process(delta):
-	if can_track_player:
-		_check_all_players()
-	if is_cloud_session:
-		_check_server_status()
+	return
 
 func _broadcast():
 	if can_broadcast:
@@ -140,45 +140,10 @@ func _broadcast():
 
 		server_info["lobby_size"] = GameState.get_lobby_size()
 		server_info["players_connected"] = GameState.get_players_connected()
-		server_info["can_other_join"] = can_other_join
 		server_info["current_state"] = StateHandler.current_scene
-		if is_cloud_session:
-			server_info["players"] = _get_all_user_ids()
 		server_info["id"] = lobby_id
 		_transport_method.send(server_info)
 
-func _broadcast_states():
-	if not can_world_state_broadcast:
-		return
-	var state_data = {"message" : NetCodes.message.SESSION, "value" : 
-		{"action" : NetCodes.session_message.SESSION_DATA, "roster" : GameState.roster}}
-	sync.send_data_all_reliable(state_data)
-
-func _handle_state_action(msg, data):
-	if data.get("domain") == "lobby":
-		_handle_lobby_action(msg, data)
-
-func _handle_lobby_action(msg, data):
-	if data.event == NetCodes.Lobby_action.READY:
-		GameState.roster[data.get("id")]["ready"] = data.get("value")
-
-func _check_all_players():
-	for key in GameState.roster.keys():
-		var is_active = GameState.roster[key].get("is_active", false)
-		if not is_active:
-			var body = JSON.stringify({
-			"user_id": GameState.roster[key].get("user_id"),
-			"server_id": server_info.get("id")
-			})
-			var token = GameState.roster[key].get("session_token", "")
-			await _transport_method.post(NetCodes.backend.PLAYER_DISCONNECTED, body) == HTTPClient.RESPONSE_OK
-			GameState.roster.erase(key)
-
-func _check_server_status():
-	if GameState.get_players_connected() == GameState.get_lobby_size() or current_scene == NetCodes.States.WORLD:
-		can_other_join = false
-	else:
-		can_other_join = true
 
 func _on_hosting_started():
 	can_broadcast = true
@@ -199,9 +164,11 @@ func _on_server_found(info):
 	server_found.emit(info)
 
 func _on_peer_left(id):
-	print("peer left detected in the server for id: ", id)
-	if GameState.roster.has(id):
-		GameState.roster[id]["is_active"] = false
+	var status = StateHandler.handle_data({"message" : NetCodes.state_message.PLAYER_DISCONNECT, "value" : {"id" : id}})
+	if status.is_ok:
+		print("debug server session, on peer left with the status that was sent from state is: ", status)
+		var user_id = status.body.get("user_id")
+		_notify_backend(user_id, NetCodes.backend.PLAYER_DISCONNECTED)
 
 func _srv_register_player(payload: Dictionary):
 	var id = payload.get("id", 0)
@@ -211,17 +178,15 @@ func _srv_register_player(payload: Dictionary):
 
 	var user_id = payload.get("user_id", 0)
 	var session_token = payload.get("session_token", "")
-	print("[register] incoming id=%s user_id=%s can_other_join=%s is_cloud_session=%s" % [id, user_id, can_other_join, is_cloud_session])
+	print("[register] incoming id=%s user_id=%s can_other_join=%s is_cloud_session=%s" % [id, user_id, is_cloud_session])
 
-	var existing_peer_id = _find_roster_entry_by_user(user_id)
-	var _existing_player = existing_peer_id != -1
-	var can_join = can_other_join or not banned_user_ids.has(user_id)
-	print("[register] existing_peer_id=%s _existing_player=%s can_join=%s" % [existing_peer_id, _existing_player, can_join])
+	
+	var can_join = not banned_user_ids.has(user_id)
+	print("[register] can_join=%s" % [can_join])
 
 	var should_reject = (
 		not can_join
-		or (is_cloud_session and not await _verify_auth(user_id, session_token))
-		or (is_cloud_session and not _existing_player and not await _notify_player_joined(user_id, session_token))
+		or (is_cloud_session and not await _notify_backend(user_id, NetCodes.backend.PLAYER_JOINED,session_token))
 	)
 	print("[register] should_reject=%s" % should_reject)
 	if should_reject:
@@ -230,34 +195,22 @@ func _srv_register_player(payload: Dictionary):
 		sync.send_data_id_reliable(id, NetCodes.session_message.REJECT, {"message": "Cannot join"})
 		return
 
-	if not multiplayer.is_server():
-		print("[register] aborting, not server, id=%s" % id)
-		return
-
-	if _existing_player:
-		var entry = GameState.roster[existing_peer_id]
-		GameState.roster.erase(existing_peer_id)
-		entry["is_active"] = true
-		GameState.roster[id] = entry
-		print("[register] reactivated user_id=%s old_peer=%s new_peer=%s entry=%s" % [user_id, existing_peer_id, id, entry])
-	else:
-		GameState.roster[id] = {"name": payload.get('name', "Unknown"), "ready": false, "is_active": true, "user_id": user_id,
-		"session_token": session_token}
-		print("[register] roster set id=%s entry=%s" % [id, GameState.roster[id]])
-
-	var temp_server_info = server_info.duplicate()
-	temp_server_info["server_id"] = multiplayer.get_unique_id()
-	temp_server_info["action"] = NetCodes.session_message.REGISTRATION_COMPLETE
-	temp_server_info["was_reactivated"] = _existing_player
-	print("[register] sending REGISTRATION_COMPLETE to id=%s payload=%s" % [id, temp_server_info])
-
-	sync.send_data_id_reliable(id, {"message":NetCodes.message.SESSION, "value":temp_server_info})
-	TaskScheduler.schedule(60, _broadcast_states)
 	var message = NetCodes.state_message.PLAYER_CONNECT
-	var value = {"id" : id, "old_id" : existing_peer_id}
-	if _existing_player:
-		message = NetCodes.state_message.PLAYER_RECONNECT
-	StateHandler.handle_data({"message" : message,"value":value})
+	var value = {"id" : id, "user_id" : user_id, "name": payload.get('name', "Unknown")}
+	var status : StateResponse = StateHandler.handle_data({"message" : message,"value":value})
+	var client_payload = {"action" : NetCodes.session_message.REJECT}
+	if status.is_ok:
+		client_payload = server_info.duplicate()
+		client_payload["server_id"] = multiplayer.get_unique_id()
+		client_payload["action"] = NetCodes.session_message.REGISTRATION_COMPLETE
+		print("[register] sending REGISTRATION_COMPLETE to id=%s payload=%s" % [id, client_payload])
+	else:
+		print("debug server session, the state has rejected the connection so disconnecting...")
+		_notify_backend(user_id, NetCodes.backend.PLAYER_DISCONNECTED)
+		Network.disconnect_peer(id)
+		sync.send_data_id_reliable(id, NetCodes.session_message.REJECT, {"message": status.message})
+
+	sync.send_data_id_reliable(id, {"message":NetCodes.message.SESSION, "value":client_payload})
 	print("[register] broadcast scheduled, roster size=%s" % GameState.roster.size())
 
 
@@ -266,28 +219,18 @@ func _verify_auth(user_id, session_token) -> bool:
 	print("the res from _verify_auth is: ", res)
 	return res
 
-func _notify_player_joined(user_id: int, session_token) -> bool:
+func _notify_backend(user_id: int, message, session_token = "") -> bool:
 	var body = JSON.stringify({
 		"user_id": user_id,
 		"server_id": server_info.get("id")
 	})
-	var res = await _transport_method.post(NetCodes.backend.PLAYER_JOINED, body, session_token) == HTTPClient.RESPONSE_OK
+	var res = await _transport_method.post(message, body, session_token) == HTTPClient.RESPONSE_OK
 	print("the res from _notify_player_joined is: ", res)
 	return res
 
-func _find_roster_entry_by_user(user_id) -> int:
-	if is_cloud_session:
-		for peer_id in GameState.roster:
-			if GameState.roster[peer_id]["user_id"] == user_id:
-				return peer_id
-	return -1
-func _get_all_user_ids() -> Array:
-		return GameState.roster.values().map(func(player): return player["user_id"])
 
-func _is_existing_player(user_id):
-	
-	var existing_peer_id = _find_roster_entry_by_user(user_id)
-	var _existing_player = existing_peer_id != -1
+func _get_all_ids() -> Array:
+		return GameState.roster.keys()
 
 func _authenticate_password(payload):
 	var id = payload.get("id", 0)

@@ -17,6 +17,7 @@ func post(url: String, headers, body: String):
 	is_request_active = true
 	var err = http.request(url, headers, HTTPClient.METHOD_POST, body)
 	if err != OK:
+		print("debug http service, there was error when positng http: ", http)
 		is_request_active = false
 
 func http_get(url: String, headers):

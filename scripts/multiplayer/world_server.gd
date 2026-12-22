@@ -14,9 +14,9 @@ var _net_objects : Array
 var GameClient := load("res://scripts/multiplayer/game_client.gd")
 var p_controller : LocalController
 var controllers : Array = []
-var controller_map : Dictionary = {}
 var broadcast_id : int = -1
 var ball: Node
+var player_to_remove := []
 # Input pump
 const NET_INPUT_HZ: float = 30.0
 var last_server_seq:= {}
@@ -54,24 +54,24 @@ func start_init(players: Dictionary,
 	_players = players
 	ingame.set_roster(GameState.roster)
 	_replication_manager = replication_manager
-	_player_controller_setup(players, ball_scene, Joystick, controllers)
+	_player_controller_setup(roster, ball_scene, Joystick, controllers)
 	_game = GameServer.new()
 	add_child(_game)
 	# Give Game everything it needs *before* it's added (so _ready can safely use them)
 	_game.setup({
 			"duration_sec": match_len_sec,
-			"goal_limit":   goal_limit,
-			"roster":       roster,
-		}, blue_spawns, red_spawns, ball_spawn, ball_scene, ingame, roster, controllers)
+			"goal_limit":   goal_limit
+		}, blue_spawns, red_spawns, ball_spawn, ball_scene, ingame, controllers)
 	_game.game_end.connect(_on_game_end)
 	#_debug_data(roster, ingame, ball_scene, blue_spawns, red_spawns)
 	var data := {"roster" : roster, "ball_path" : ball_scene.get_path()}
 	if _is_also_player:
 		_peers_ready +=1
 		_client_game = NodeUtils.create_game_client(self, GameClient, "GameClient", ingame, score_board, controllers)
+	print("world server: sending init data to client, roster has user id: ", roster.get("user_id", null) !=null)
 	StateHandler.send_data({"message" : NetCodes.state_message.CHANGE_STATE,"value" : {"state" : NetCodes.States.WORLD,"state_data" : roster}})
 
-func handle_data(val):
+func handle_data(val) -> StateResponse:
 	var msg = val.get("message")
 	var value = val.get("value")
 	if msg == NetCodes.Msg.INPUTS:
@@ -79,30 +79,35 @@ func handle_data(val):
 	elif msg == NetCodes.Msg.DISCRETE_INPUTS:
 		print('discrete inputs found in the server')
 		_client_discrete_input(value)
-	elif msg == NetCodes.state_message.PLAYER_RECONNECT:
+	elif msg == NetCodes.Msg.GAME_READY:
+		_handle_ready_event(value)
+	elif msg == NetCodes.state_message.PLAYER_DISCONNECT:
 		var id = value.get("id")
-		var old_id = value.get("old_id")
-		var idx = controller_map.get(old_id, -1)
-		if idx != -1:
-			controller_map.erase(old_id)    # drop the old key/value
-		else:
-			idx = controllers.find_custom(func(c): return c.id == old_id)
-		if idx == -1:
-			push_warning("reconnect: no controller found for old_id %s" % old_id)
-			return
-		controller_map[id] = idx
-		var controller = controllers[idx]
-		controller.reset()
-		StateHandler.send_data_id_reliable(id, {"message": NetCodes.state_message.CHANGE_STATE, "value": {"state": NetCodes.States.WORLD, "state_data": GameState.roster}})
+		player_to_remove.append(id)
+		return StateResponse.rejected()
+		
+	elif msg == NetCodes.state_message.PLAYER_CONNECT:
+		var id = value.get("id")
+		var user_id= value.get("user_id")
+		print("debug world server, player connecting the value contains: ", value)
+		print("debug world server, player connecting the Roster with the key and the user id is: ", GameState.roster.keys().map(func(id): return {id: GameState.roster[id].get("user_id")}))
+		for old_id in GameState.roster.keys():
+			if GameState.roster[old_id].get("user_id") == user_id:
+				GameState.roster[id] = GameState.roster[old_id]
+				GameState.roster.erase(old_id)
+				player_to_remove.erase(old_id)
+				print("debug world server, player connecting found the player deleting the oold record and replacing with new id")
+				var idx = controllers.find_custom(func(c): return c.id == GameState.roster[id].get("player_id"))
+				var controller = controllers[idx]
+				controller.reset()
+				StateHandler.send_data_id_reliable(id, {"message": NetCodes.state_message.CHANGE_STATE, "value": {"state": NetCodes.States.WORLD, "state_data": GameState.roster}})
+				return StateResponse.success()
+		return StateResponse.rejected("the player is not in the game")
+	
+	return StateResponse.success()
 
 func process_input_by_id(peer_id: int, msg, cmd : Dictionary) -> void:
-	var idx = controller_map.get(peer_id,  -1)
-
-	if idx == -1:	
-		idx = controllers.find_custom(
-		func(c):
-			return c.id == peer_id
-		)
+	var idx = controllers.find_custom(func(c): return c.id == peer_id)
 
 	if idx == -1:
 		print("the player does not exist with the id: ", idx)
@@ -132,11 +137,11 @@ func process_input_dictionary(msg: int, value : Dictionary) -> void:
 			_peers_ready += 1
 			#print("_peers_ready: ", _peers_ready)
 			if _peers_ready == GameState.roster.size():
+				_peers_ready = 0
 				_game.game_reset.connect(_on_game_reset)
 				_game.start_game(get_parent())
 				LoadingUI.hide_loading()
-				broadcast_id = TaskScheduler.schedule(60, _broadcast_snapshots)
-				can_process = true
+
 
 func get_node_track() -> Node3D:
 	return
@@ -155,8 +160,6 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	#if Input.is_action_pressed("debug"):
-		#_game._process_game_end()
 	if can_process:
 		_simulate_remote_players(delta)
 
@@ -181,6 +184,7 @@ func _broadcast_snapshots() -> void:
 	var snapshots := { "players":_get_snapshot()}
 	for net_obj in _net_objects:
 		snapshots[net_obj.name] = net_obj.get_snapshot()
+	snapshots["roster"] = GameState.roster
 	var data = {"message" : NetCodes.Msg.SNAPSHOTS, "value" : snapshots}
 	StateHandler.send_data(data)
 
@@ -248,19 +252,27 @@ func _client_discrete_input_logs(from_id: int, d: Dictionary) -> void:
 	print("---- [_client_discrete_input] end ----")
 
 
+func _handle_ready_event(value) -> void:
+	_peers_ready += 1
+	if _peers_ready == GameState.roster.size():
+		_game.start_countdown_server()
+		broadcast_id = TaskScheduler.schedule(60, _broadcast_snapshots)
+		can_process = true
+
 func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node, controllers) -> void:
 	for k in rosters.keys():
-		var peer_id := int(k)
 		var entry := GameState.roster[k] as Dictionary
+		var peer_id := int(k)
+		var user_id = entry.get("user_id")
 		var ppath: NodePath = entry.get("player_path", NodePath(""))
 		var team = entry.get("team")
 		var name = entry.get("name")
 		if ppath.is_empty():
 			print("Roster peer ", peer_id, " has EMPTY player_path")
 			continue
-
+		entry["player_id"] = peer_id
 		var node := get_node_or_null(ppath)
-		if peer_id == multiplayer.get_unique_id():
+		if int(k) == multiplayer.get_unique_id():
 			var player = get_node(ppath)
 			var cam = get_node_or_null(ObjectPath.CAMERA) as Camera3D
 			cam.init(node, joystick)
@@ -294,6 +306,9 @@ func _on_game_end(game_end_data) -> void:
 	await get_tree().create_timer(3).timeout
 	_replication_manager.stop()
 	_network_endpoint.rpc(NetCodes.Rpc.INPUT_STREAM, NetCodes.Msg.GAME_END, game_end_data)
+	for player in player_to_remove:
+		GameState.roster.erase(player)
+		print("debug world server, game ended removed disconnected player from the session after which the pllayer to remove contains: ", player_to_remove)
 	if _is_also_player:
 		_client_game.end_game(game_end_data)
 	else:

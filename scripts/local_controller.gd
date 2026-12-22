@@ -18,13 +18,13 @@ func set_paused(state: bool) -> void:
 	_paused = state
 	cam.freeze_rotation(state)
 
-func process_input(delta):
-	if GameState.is_paused:
-		return
-
-	var input = input_buffer.get_input()
-
-	_apply_inputs(input, delta)
+#func process_input(delta):
+	#if GameState.is_paused:
+		#return
+#
+	#var input = input_buffer.get_input()
+#
+	#_apply_inputs(input, delta)
 
 
 func set_position(gb_transform : Transform3D) -> void:
