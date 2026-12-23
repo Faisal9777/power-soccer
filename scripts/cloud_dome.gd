@@ -10,23 +10,23 @@ extends Node3D
 @export_group("Clouds")
 @export var cloud_seed: int = 42                       ## Deterministic layout seed; change to re-roll formations.
 @export_range(0.3, 1.0) var coverage: float = 1.0      ## Scales how many cloud formations spawn around the sky.
-@export_range(0.0, 1.0) var shadow_amount: float = 0.54 ## Depth of cool indigo-violet shadow zones.
+@export_range(0.0, 1.0) var shadow_amount: float = 0.75 ## Depth of cool indigo-violet shadow zones.
 @export var cloud_scale: float = 1.0                   ## Overall cumulus scale multiplier.
 @export var drift_speed: float = 0.004                 ## Slow sky rotation speed in radians/sec.
 @export_range(5, 11) var puff_subdivisions: int = 9    ## Cube-sphere subdivisions per face (smoothness vs poly count).
 @export var hero_facing_yaw_deg: float = 0.0           ## Yaw offset (deg) for the main sky composition.
-@export_range(0.0, 1.0) var wisp_opacity: float = 0.90 ## Opacity of sweeping cirrus streak clouds.
+@export_range(0.0, 1.0) var wisp_opacity: float = 1.0 ## Opacity of sweeping cirrus streak clouds.
 
 @export_group("Colors")
-@export var deep_shadow_color: Color = Color("3a468c")  ## Deep saturated indigo-blue shadow bases.
-@export var mid_shadow_color: Color = Color("66549c")   ## Rich violet-purple mid-shadow.
+@export var deep_shadow_color: Color = Color("2f3a85")  ## Deep saturated indigo-blue shadow bases.
+@export var mid_shadow_color: Color = Color("5a54b0")   ## Rich violet-purple mid-shadow.
 @export var mauve_color: Color = Color("a95c93")        ## Rosy lavender-magenta transition band.
 @export var coral_color: Color = Color("eb6b58")        ## Vibrant salmon-coral sunset lit side.
 @export var lit_color: Color = Color("ffab45")          ## Rich tangerine-gold sunlit face.
 @export var rim_color: Color = Color("ffed82")          ## Blazing golden-yellow sunward rim glow.
 @export var horizon_tint: Color = Color("ff7a38")       ## Warm sunset horizon wash on low clouds.
 @export_range(0.5, 2.0) var brightness: float = 1.00    ## Filmic tonemap brightness compensation.
-@export_range(0.0, 1.0) var rim_strength: float = 0.88
+@export_range(0.0, 1.0) var rim_strength: float = 1.0
 @export_range(0.0, 1.0) var horizon_tint_strength: float = 0.50
 
 const PUFF_VARIANT_COUNT := 3
@@ -45,8 +45,8 @@ uniform vec4 lit_color : source_color = vec4(1.0, 0.671, 0.271, 1.0);
 uniform vec4 rim_color : source_color = vec4(1.0, 0.929, 0.510, 1.0);
 uniform vec4 horizon_tint : source_color = vec4(1.0, 0.478, 0.220, 1.0);
 uniform float brightness = 1.00;
-uniform float shadow_amount = 0.54;
-uniform float rim_strength = 0.88;
+uniform float shadow_amount = 0.75;
+uniform float rim_strength = 1.0;
 uniform float horizon_tint_strength = 0.50;
 
 varying vec3 v_world_normal;
@@ -126,7 +126,7 @@ void fragment() {
 	float key_light = mix(front_sun, side_wrap, backlit_w * 0.85);
 	float base_lit = key_light * 0.78 + top_light * 0.22;
 
-	// Per-vertex baked cauliflower crease AO (0 = tucked valley, 1 = convex puff crest).
+	// Per-vertex baked crease shading (0 = tucked valley, 1 = convex puff crest).
 	float crease = clamp(v_color.r, 0.0, 1.0);
 	// Per-puff cluster height (0 = deep cool base, 1 = crown).
 	float cluster_h = clamp(v_custom.x, 0.0, 1.0);
@@ -136,22 +136,22 @@ void fragment() {
 
 	// Strongly push the shaded flank & base into rich indigo-blue while lighting the sun-facing flank hot coral-gold!
 	float lit = mix(base_lit, cluster_sun, 0.44);
-	lit *= mix(0.62, 1.18, crease);
-	lit += (cluster_h - 0.36) * 0.16;
+	lit *= mix(0.90, 1.08, crease);
+	lit += (cluster_h - 0.36) * 0.11;
 	lit += (outer_open - 0.45) * 0.16 * cluster_sun;
 	lit += brush_off;
 
 	float shadow_bias = mix(0.20, -0.22, clamp(shadow_amount, 0.0, 1.0));
 	// Warm golden lift for low clouds sitting right beside the setting sun.
-	float low_sun_lift = (1.0 - smoothstep(0.03, 0.22, elev)) * smoothstep(0.45, 0.92, sun_align) * 0.28;
+	float low_sun_lift = (1.0 - smoothstep(0.03, 0.30, elev)) * smoothstep(0.35, 0.92, sun_align) * 0.38;
 	lit = clamp(lit + shadow_bias + low_sun_lift, 0.0, 1.0);
 
 	// Crisp-soft painterly 5-stop anime sunset ramp:
 	// deep indigo -> violet-purple -> rosy mauve -> vibrant coral -> fiery tangerine-gold.
-	float b1 = painterly_step(0.24, 0.065, lit);
-	float b2 = painterly_step(0.43, 0.068, lit);
-	float b3 = painterly_step(0.61, 0.068, lit);
-	float b4 = painterly_step(0.79, 0.072, lit);
+	float b1 = painterly_step(0.24, 0.032, lit);
+	float b2 = painterly_step(0.43, 0.032, lit);
+	float b3 = painterly_step(0.61, 0.032, lit);
+	float b4 = painterly_step(0.79, 0.032, lit);
 
 	vec3 col = deep_shadow_color.rgb;
 	col = mix(col, mid_shadow_color.rgb, b1);
@@ -159,8 +159,8 @@ void fragment() {
 	col = mix(col, coral_color.rgb, b3);
 	col = mix(col, lit_color.rgb, b4);
 
-	// Extra cool indigo richness inside deep cauliflower creases away from the sun flank.
-	float cool_pocket = (1.0 - b1) * (1.0 - crease) * 0.42;
+	// Keep shaded valleys cool without letting narrow creases become near-black pockets.
+	float cool_pocket = (1.0 - b1) * (1.0 - crease) * 0.09;
 	col = mix(col, deep_shadow_color.rgb * 0.72, cool_pocket);
 
 	// Blazing golden-yellow anime rim-light wrapping around sunward lobes and tower flanks.
@@ -173,10 +173,10 @@ void fragment() {
 
 	// Fiery peach-gold backlight glow on clouds immediately flanking the sun disc.
 	float sun_halo = pow(sun_facing, 4.0) * (1.0 - smoothstep(0.0, 0.34, elev));
-	col = mix(col, mix(lit_color.rgb, rim_color.rgb, 0.42), sun_halo * (0.34 + 0.32 * b3));
+	col = mix(col, mix(lit_color.rgb, rim_color.rgb, 0.42), sun_halo * (0.45 + 0.35 * b3));
 
 	// Slight per-puff tonal separation so overlapping billows remain crisp.
-	col *= 1.0 + (v_custom.w - 0.5) * 0.05;
+	col *= 1.0 + (v_custom.w - 0.5) * 0.02;
 
 	// Warm sunset horizon glow blended onto low cloud bases right above the ocean.
 	float horiz_blend = (1.0 - smoothstep(0.02, 0.19, elev)) * horizon_tint_strength;
@@ -242,7 +242,7 @@ void fragment() {
 	vec3 L = normalize(sun_dir);
 	float elev = d.y;
 
-	float elev_mask = smoothstep(0.05, 0.21, elev) * (1.0 - smoothstep(0.62, 0.94, elev));
+	float elev_mask = smoothstep(0.02, 0.14, elev) * (1.0 - smoothstep(0.70, 0.97, elev));
 	if (elev_mask < 0.005) {
 		discard;
 	}
@@ -262,7 +262,7 @@ void fragment() {
 	// Leave a clean golden sky opening around the setting sun disc.
 	float sun_dot = max(dot(d, L), 0.0);
 	float sun_clear = smoothstep(0.950, 0.994, sun_dot);
-	float alpha = smoothstep(0.575, 0.680, density) * elev_mask * (1.0 - sun_clear * 0.80);
+	float alpha = smoothstep(0.50, 0.620, density) * elev_mask * (1.0 - sun_clear * 0.80);
 
 	// Crisp anime sunset streaks: cool violet-magenta interiors with glowing coral/gold sunward edges!
 	float inner = smoothstep(0.63, 0.79, density);
@@ -429,11 +429,11 @@ func _build_clouds() -> void:
 
 		match kind:
 			"tower_left":
-				_spawn_cumulus_tower(buckets, center, right, up, radial, scale_mul, 1.18, 1.28, 38, sun_dir, 1.0)
+				_spawn_cumulus_tower(buckets, center, right, up, radial, scale_mul, 1.18, 1.28, 24, sun_dir, 1.0)
 			"tower_right":
-				_spawn_cumulus_tower(buckets, center, right, up, radial, scale_mul, 1.12, 1.20, 32, sun_dir, -1.0)
+				_spawn_cumulus_tower(buckets, center, right, up, radial, scale_mul, 1.12, 1.20, 22, sun_dir, -1.0)
 			"horizon_tower":
-				_spawn_cumulus_tower(buckets, center, right, up, radial, scale_mul, 0.96, 0.86, 22, sun_dir, to_sun_r)
+				_spawn_cumulus_tower(buckets, center, right, up, radial, scale_mul, 0.96, 0.86, 16, sun_dir, to_sun_r)
 			"horizon_bank":
 				_spawn_horizon_bank(buckets, center, right, up, radial, scale_mul, 13, 17, sun_dir, to_sun_r)
 			"upper_anvil":
@@ -474,28 +474,30 @@ func _define_formations() -> Array[Dictionary]:
 	# Grounded horizon cumulus stacks flanking an open golden sun path, matching the painted reference.
 	return [
 		# --- Sun-facing hero vista (yaw roughly -55..+55) ---
-		{"kind": "tower_left",    "yaw": -43.0, "elev": 12.0, "scale": 1.24, "dist_mul": 0.99, "always": true},
-		{"kind": "horizon_tower", "yaw": -23.0, "elev": 5.0,  "scale": 0.78, "dist_mul": 1.05, "always": true},
-		{"kind": "horizon_bank",  "yaw": -13.0, "elev": 2.6,  "scale": 0.68, "dist_mul": 1.09, "always": true},
-		{"kind": "horizon_tower", "yaw": 26.5,  "elev": 5.4,  "scale": 0.84, "dist_mul": 1.04, "always": true},
-		{"kind": "horizon_bank",  "yaw": 41.0,  "elev": 3.0,  "scale": 0.82, "dist_mul": 1.09, "always": true},
-		{"kind": "upper_anvil",   "yaw": 35.0,  "elev": 33.5, "scale": 0.98, "dist_mul": 0.97, "always": true},
-		{"kind": "mid_puff",      "yaw": -23.5, "elev": 32.0, "scale": 0.88, "dist_mul": 0.98, "always": true},
+		{"kind": "tower_left",    "yaw": -43.0, "elev": 14.0, "scale": 1.05, "dist_mul": 0.99, "always": true},
+		{"kind": "horizon_tower", "yaw": -23.0, "elev": 6.0,  "scale": 0.72, "dist_mul": 1.05, "always": true},
+		{"kind": "horizon_bank",  "yaw": -13.0, "elev": 2.8,  "scale": 0.62, "dist_mul": 1.09, "always": true},
+		{"kind": "horizon_tower", "yaw": 26.5,  "elev": 6.0,  "scale": 0.76, "dist_mul": 1.04, "always": true},
+		{"kind": "tower_right",   "yaw": 52.0,  "elev": 11.0, "scale": 0.90, "dist_mul": 0.99, "always": true},
+		{"kind": "horizon_bank",  "yaw": 41.0,  "elev": 3.0,  "scale": 0.72, "dist_mul": 1.09, "always": true},
+		{"kind": "upper_anvil",   "yaw": 35.0,  "elev": 34.0, "scale": 0.85, "dist_mul": 0.97, "always": true},
+		{"kind": "upper_anvil",   "yaw": -30.0, "elev": 38.0, "scale": 0.80, "dist_mul": 0.97, "always": true},
+		{"kind": "mid_puff",      "yaw": -8.0,  "elev": 30.0, "scale": 0.60, "dist_mul": 0.98, "always": true},
 
 		# --- Right flank (yaw 65..135) ---
-		{"kind": "tower_right",   "yaw": 82.0,  "elev": 10.5, "scale": 1.08, "dist_mul": 1.00},
+		{"kind": "horizon_bank",  "yaw": 82.0,  "elev": 7.0,  "scale": 1.02, "dist_mul": 1.04},
 		{"kind": "horizon_bank",  "yaw": 106.0, "elev": 3.0,  "scale": 0.90, "dist_mul": 1.09},
 		{"kind": "upper_anvil",   "yaw": 122.0, "elev": 29.0, "scale": 0.84, "dist_mul": 0.99},
 
 		# --- Back sky opposite sun (yaw 145..225) ---
-		{"kind": "tower_left",    "yaw": 156.0, "elev": 11.5, "scale": 1.12, "dist_mul": 1.00},
+		{"kind": "horizon_bank",  "yaw": 156.0, "elev": 7.0,  "scale": 1.08, "dist_mul": 1.04},
 		{"kind": "horizon_tower", "yaw": 182.0, "elev": 4.8,  "scale": 0.85, "dist_mul": 1.05},
-		{"kind": "tower_right",   "yaw": 210.0, "elev": 10.5, "scale": 1.10, "dist_mul": 1.00},
+		{"kind": "horizon_bank",  "yaw": 210.0, "elev": 6.5,  "scale": 1.08, "dist_mul": 1.04},
 		{"kind": "mid_puff",      "yaw": 186.0, "elev": 29.5, "scale": 0.92, "dist_mul": 0.99},
 
 		# --- Left flank (yaw 240..305) ---
 		{"kind": "horizon_bank",  "yaw": 248.0, "elev": 3.0,  "scale": 0.92, "dist_mul": 1.09},
-		{"kind": "tower_left",    "yaw": 274.0, "elev": 11.0, "scale": 1.10, "dist_mul": 1.00},
+		{"kind": "horizon_bank",  "yaw": 274.0, "elev": 6.5,  "scale": 1.06, "dist_mul": 1.04},
 		{"kind": "upper_anvil",   "yaw": 298.0, "elev": 31.0, "scale": 0.86, "dist_mul": 0.98},
 	]
 
@@ -513,45 +515,37 @@ func _spawn_cumulus_tower(
 	sun_dir: Vector3,
 	sun_edge_sign: float
 ) -> void:
-	var half_w := 56.0 * width_mul * scale_mul
-	var max_h := 94.0 * height_mul * scale_mul
-	var depth := 28.0 * scale_mul
+	# Stage 1: organized overlapping tiers keep a broad base while building a clear crown.
+	var half_w := 64.0 * width_mul * scale_mul
+	var max_h := 66.0 * height_mul * scale_mul
+	var instance_limit := mini(puff_count, 14)
+	var base_x := [-0.72, -0.24, 0.24, 0.72]
+	var mid_x := [-0.62, -0.20, 0.25, 0.66]
+	var crown_x := [-0.44, 0.02, 0.43]
+	var tier_y := [-0.18, 0.20, 0.58]
+	var tier_x: Array = [base_x, mid_x, crown_x]
+	var tier_r := [26.0, 24.0, 22.0]
+	var tier_width := [1.40, 1.34, 1.28]
+	var tier_height := [0.78, 0.90, 0.94]
+	var tier_depth := [1.12, 1.08, 1.04]
 
-	for i in puff_count:
-		var t := float(i) / maxf(float(puff_count - 1), 1.0)
-		var layer_y := (t * t * 0.58 + t * 0.42) * max_h - max_h * 0.16
-		var spread := lerpf(1.0, 0.34, clampf(t * 1.1, 0.0, 1.0))
-		if t > 0.50 and t < 0.82:
-			spread += 0.22
-		var x := _rng.randf_range(-1.0, 1.0) * half_w * spread
-		x += sun_edge_sign * smoothstep_f(0.32, 0.92, t) * half_w * 0.20
-		var z := _rng.randf_range(-1.0, 1.0) * depth * (0.42 + 0.58 * spread)
-
-		# Use slightly smaller sculpted puffs layered densely so silhouettes read richly carved.
-		var base_r := _rng.randf_range(13.5, 24.5) * scale_mul * lerpf(1.08, 0.72, t)
-		var sx := base_r * _rng.randf_range(0.95, 1.28)
-		var sy := base_r * _rng.randf_range(0.84, 1.12)
-		var sz := base_r * _rng.randf_range(0.80, 1.08)
-
-		var pos := center + right * x + up * layer_y + radial * z
-		var h_norm := clampf(t, 0.0, 1.0)
-		var offset := (pos - center).normalized()
-		var cluster_sun := clampf(offset.dot(sun_dir) * 0.5 + 0.5, 0.0, 1.0)
-		if absf(sun_edge_sign) > 0.1:
-			var side_u := clampf((x / maxf(half_w * spread, 0.01)) * sun_edge_sign * 0.55 + 0.48, 0.0, 1.0)
-			cluster_sun = lerpf(cluster_sun, side_u, 0.78)
-		var outer_open := clampf(absf(x) / maxf(half_w, 0.01) * 0.65 + t * 0.40, 0.0, 1.0)
-
-		_push_puff(buckets, pos, Vector3(sx, sy, sz), _random_rotation(), h_norm, cluster_sun, outer_open, _rng.randf())
-
-	# Sculpted sunlit cauliflower billows cascading down the sunward flank of the tower.
-	for s in 8:
-		var sy_u := _rng.randf_range(0.08, 0.84)
-		var sx_pos := sun_edge_sign * half_w * _rng.randf_range(0.45, 0.96) if absf(sun_edge_sign) > 0.1 else _rng.randf_range(-half_w, half_w) * 0.85
-		var sy_pos := sy_u * max_h - max_h * 0.14
-		var r := _rng.randf_range(11.0, 19.0) * scale_mul
-		var pos := center + right * sx_pos + up * sy_pos + radial * _rng.randf_range(-8.0, 8.0) * scale_mul
-		_push_puff(buckets, pos, Vector3(r * 1.15, r * 0.95, r * 0.90), _random_rotation(), sy_u, 0.94, 0.96, _rng.randf())
+	for tier in tier_x.size():
+		var x_positions: Array = tier_x[tier]
+		for i in x_positions.size():
+			if i + tier * 4 >= instance_limit:
+				break
+			var x_u: float = x_positions[i]
+			var h_norm := clampf(0.20 + float(tier) * 0.30 + _rng.randf_range(-0.04, 0.05), 0.0, 1.0)
+			var x := x_u * half_w + _rng.randf_range(-4.0, 4.0) * scale_mul
+			x += sun_edge_sign * maxf(float(tier), 0.0) * half_w * 0.035
+			var y = (tier_y[tier] + _rng.randf_range(-0.05, 0.05)) * max_h
+			var z := _rng.randf_range(-7.0, 7.0) * scale_mul
+			var radius := _rng.randf_range(float(tier_r[tier]) - 2.0, float(tier_r[tier]) + 2.0) * scale_mul
+			var pos = center + right * x + up * y + radial * z
+			var side_u := clampf(x_u * sun_edge_sign * 0.48 + 0.52, 0.0, 1.0) if absf(sun_edge_sign) > 0.1 else 0.68
+			var cluster_sun := lerpf(clampf((pos - center).normalized().dot(sun_dir) * 0.5 + 0.5, 0.0, 1.0), side_u, 0.62)
+			var puff_scale := Vector3(radius * tier_width[tier], radius * tier_height[tier], radius * tier_depth[tier])
+			_push_puff(buckets, pos, puff_scale, _random_rotation(), h_norm, cluster_sun, 0.82, _rng.randf())
 
 
 func _spawn_horizon_bank(
@@ -566,26 +560,39 @@ func _spawn_horizon_bank(
 	sun_dir: Vector3,
 	sun_edge_sign: float
 ) -> void:
-	var count := _rng.randi_range(min_puffs, max_puffs)
-	var half_w := 68.0 * scale_mul
-	var max_h := 22.0 * scale_mul
-	var depth := 18.0 * scale_mul
+	# Stage 1: three close-spaced structural tiers replace the old shallow random row.
+	var half_w := 60.0 * scale_mul
+	var max_h := 66.0 * scale_mul
+	var base_x := [-0.62, 0.0, 0.62]
+	var mid_x := [-0.52, 0.04, 0.58]
+	var crown_x := [-0.60, -0.20, 0.24, 0.62]
+	var tier_x: Array = [base_x, mid_x, crown_x]
+	var tier_y := [-0.20, 0.16, 0.51]
+	var tier_r := [27.0, 25.0, 21.0]
+	var tier_width := [1.56, 1.42, 1.24]
+	var tier_height := [0.82, 1.02, 1.14]
+	var tier_depth := [1.16, 1.10, 1.04]
+	var instance_limit := mini(min_puffs, max_puffs)
+	var placed := 0
 
-	for i in count:
-		var u := (float(i) / maxf(float(count - 1), 1.0)) * 2.0 - 1.0
-		var x := u * half_w + _rng.randf_range(-10.0, 10.0) * scale_mul
-		var arch := sqrt(maxf(0.0, 1.0 - clampf(u * u * 0.85, 0.0, 1.0)))
-		var y := _rng.randf_range(-0.18, 0.88) * max_h * (0.28 + 0.72 * arch)
-		var z := _rng.randf_range(-1.0, 1.0) * depth * arch
-
-		var r := _rng.randf_range(11.5, 20.5) * scale_mul * (0.68 + 0.44 * arch)
-		var puff_scale := Vector3(r * _rng.randf_range(1.08, 1.42), r * _rng.randf_range(0.62, 0.86), r)
-		var level_basis := Basis(right, up, -radial).orthonormalized() * Basis(Vector3.UP, _rng.randf_range(0.0, TAU))
-		var pos := center + right * x + up * y + radial * z
-		var h_norm := clampf((y + max_h * 0.25) / maxf(max_h * 1.15, 0.01), 0.0, 1.0)
-		var side_u := clampf(u * sun_edge_sign * 0.5 + 0.55, 0.0, 1.0) if absf(sun_edge_sign) > 0.1 else 0.70
-		var cluster_sun := lerpf(clampf((pos - center).normalized().dot(sun_dir) * 0.5 + 0.55, 0.0, 1.0), side_u, 0.58)
-		_push_puff(buckets, pos, puff_scale, level_basis, h_norm, cluster_sun, 0.80, _rng.randf())
+	for tier in tier_x.size():
+		var x_positions: Array = tier_x[tier]
+		for i in x_positions.size():
+			if placed >= instance_limit:
+				break
+			placed += 1
+			var x_u: float = x_positions[i]
+			var x := x_u * half_w + _rng.randf_range(-2.5, 2.5) * scale_mul
+			var y = (tier_y[tier] + _rng.randf_range(-0.035, 0.035)) * max_h
+			var z := _rng.randf_range(-5.0, 5.0) * scale_mul
+			var radius := _rng.randf_range(float(tier_r[tier]) - 2.0, float(tier_r[tier]) + 2.0) * scale_mul
+			var pos = center + right * x + up * y + radial * z
+			var h_norm := clampf(0.20 + float(tier) * 0.30 + _rng.randf_range(-0.04, 0.05), 0.0, 1.0)
+			var side_u := clampf(x_u * sun_edge_sign * 0.5 + 0.55, 0.0, 1.0) if absf(sun_edge_sign) > 0.1 else 0.70
+			var cluster_sun := lerpf(clampf((pos - center).normalized().dot(sun_dir) * 0.5 + 0.55, 0.0, 1.0), side_u, 0.58)
+			var puff_scale := Vector3(radius * tier_width[tier], radius * tier_height[tier], radius * tier_depth[tier])
+			var level_basis := Basis(right, up, -radial).orthonormalized() * Basis(Vector3.UP, _rng.randf_range(-0.12, 0.12))
+			_push_puff(buckets, pos, puff_scale, level_basis, h_norm, cluster_sun, 0.80, _rng.randf())
 
 
 func _spawn_upper_anvil(
@@ -649,6 +656,7 @@ func _push_puff(
 	outer_open: float,
 	seed_val: float
 ) -> void:
+	# Stage 2: separate MultiMesh instances are visually softened through close overlap and restrained tint.
 	var variant := _rng.randi_range(0, PUFF_VARIANT_COUNT - 1)
 	var xform := Transform3D(rot_basis.scaled_local(puff_scale), pos)
 	buckets[variant].append({
@@ -670,14 +678,14 @@ static func smoothstep_f(e0: float, e1: float, x: float) -> float:
 
 
 # ---------------------------------------------------------------------------
-# Procedural pole-free cauliflower puff mesh (cube-sphere + spherical dome union)
+# Stage 2: procedural puff relief with broad, softly blended billows.
 # ---------------------------------------------------------------------------
 
 func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 	var lrng := RandomNumberGenerator.new()
 	lrng.seed = variant_seed
 
-	var primary_count := 16
+	var primary_count := 8
 	var primary_dirs: Array[Vector3] = []
 	var primary_rads: Array[float] = []
 	var primary_amps: Array[float] = []
@@ -688,10 +696,10 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 		var theta := golden_angle * float(i) + lrng.randf_range(-0.28, 0.28)
 		var d := Vector3(cos(theta) * ring_r, y + lrng.randf_range(-0.18, 0.18), sin(theta) * ring_r).normalized()
 		primary_dirs.append(d)
-		primary_rads.append(lrng.randf_range(0.54, 0.78))
-		primary_amps.append(lrng.randf_range(0.30, 0.46))
+		primary_rads.append(lrng.randf_range(0.72, 0.98))
+		primary_amps.append(lrng.randf_range(0.20, 0.32))
 
-	var secondary_count := 14
+	var secondary_count := 9
 	var secondary_dirs: Array[Vector3] = []
 	var secondary_rads: Array[float] = []
 	var secondary_amps: Array[float] = []
@@ -701,8 +709,8 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 		var theta := golden_angle * float(i + 7) + lrng.randf_range(-0.4, 0.4)
 		var d := Vector3(cos(theta) * ring_r, y + lrng.randf_range(-0.2, 0.2), sin(theta) * ring_r).normalized()
 		secondary_dirs.append(d)
-		secondary_rads.append(lrng.randf_range(0.30, 0.44))
-		secondary_amps.append(lrng.randf_range(0.12, 0.20))
+		secondary_rads.append(lrng.randf_range(0.28, 0.46))
+		secondary_amps.append(lrng.randf_range(0.06, 0.10))
 
 	var unit_dirs: Array[Vector3] = []
 	var key_to_idx: Dictionary = {}
@@ -773,8 +781,9 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 			var kr := primary_rads[k]
 			if cd < kr:
 				var q := 1.0 - (cd * cd) / (kr * kr)
-				var dome := pow(maxf(q, 0.0), 0.56) * primary_amps[k]
-				primary_h = maxf(primary_h, dome)
+				var dome := q * q * (3.0 - 2.0 * q) * primary_amps[k]
+				var blend := maxf(0.055 - absf(primary_h - dome), 0.0)
+				primary_h = maxf(primary_h, dome) + blend * blend * (0.25 / 0.055)
 
 		var secondary_h := 0.0
 		for k in secondary_count:
@@ -782,8 +791,9 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 			var kr := secondary_rads[k]
 			if cd < kr:
 				var q := 1.0 - (cd * cd) / (kr * kr)
-				var dome := pow(maxf(q, 0.0), 0.58) * secondary_amps[k]
-				secondary_h = maxf(secondary_h, dome)
+				var dome := q * q * (3.0 - 2.0 * q) * secondary_amps[k]
+				var blend := maxf(0.035 - absf(secondary_h - dome), 0.0)
+				secondary_h = maxf(secondary_h, dome) + blend * blend * (0.25 / 0.035)
 
 		var r := 0.72 + primary_h + secondary_h
 		radii[i] = r
@@ -833,8 +843,8 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 		normals[i] = normals[i].normalized()
 		var h_norm := clampf((radii[i] - min_r) / r_span, 0.0, 1.0)
 		var avg_r := nbr_sum[i] / maxf(float(nbr_cnt[i]), 1.0)
-		var convexity := clampf((radii[i] - avg_r) * 40.0 + 0.50, 0.0, 1.0)
-		var crease_ao := clampf(lerpf(h_norm, convexity, 0.60), 0.0, 1.0)
+		var convexity := clampf((radii[i] - avg_r) * 16.0 + 0.60, 0.0, 1.0)
+		var crease_ao := clampf(lerpf(h_norm, convexity, 0.25), 0.0, 1.0)
 		colors[i] = Color(crease_ao, h_norm, 0.0, 1.0)
 
 	var arrays: Array = []
