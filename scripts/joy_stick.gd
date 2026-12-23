@@ -3,6 +3,16 @@ extends Control
 @export var radius: float = 110.0
 @export var deadzone: float = 0.12
 @export var overdrive_distance: float = 20.0
+@export var knob_only_activation: bool = false
+
+@export_group("Ring Visuals")
+@export var show_rings: bool = true
+@export var walk_ring_alpha: float = 0.16
+@export var sprint_ring_alpha: float = 0.20
+@export var sprint_ring_active_alpha: float = 0.38
+@export var ring_width: float = 2.0
+@export var sprint_ring_width: float = 2.0
+@export var sprint_pulse_speed: float = 3.0
 
 # Public API
 var vector: Vector2 = Vector2.ZERO
@@ -14,6 +24,7 @@ var is_sprinting: bool = false
 var _touch_id: int = -1
 var _prev_mag: float = 0.0
 var _is_sprinting_previous: bool = false
+var _ring_time: float = 0.0
 
 @onready var _knob: Control = ($Knob as Control) if has_node("Knob") else null
 @onready var _base: Control = ($Base as Control) if has_node("Base") else null
@@ -30,12 +41,62 @@ func _ready() -> void:
 		_base.position = Vector2.ZERO
 		_base.size = size
 
+func _process(delta: float) -> void:
+	if not show_rings:
+		return
+
+	if is_sprinting:
+		_ring_time += delta * sprint_pulse_speed
+	else:
+		_ring_time = 0.0
+
+	queue_redraw()
+
+func _draw() -> void:
+	if not show_rings:
+		return
+
+	var center := size * 0.5
+
+	draw_arc(
+		center,
+		radius,
+		0.0,
+		TAU,
+		64,
+		Color(1.0, 1.0, 1.0, walk_ring_alpha),
+		ring_width,
+		true
+	)
+
+	var sprint_radius := radius + overdrive_distance
+	var sprint_alpha := sprint_ring_alpha
+
+	if is_sprinting:
+		var pulse := (sin(_ring_time) + 1.0) * 0.5
+		sprint_alpha = lerpf(
+			sprint_ring_alpha,
+			sprint_ring_active_alpha,
+			pulse
+		)
+
+	draw_arc(
+		center,
+		sprint_radius,
+		0.0,
+		TAU,
+		64,
+		Color(1.0, 1.0, 1.0, sprint_alpha),
+		sprint_ring_width,
+		true
+	)
+
 func _gui_input(event: InputEvent) -> void:
 	# Mouse (optional for desktop)
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
-			if _touch_id == -1:
+			if _touch_id == -1 and _can_claim(mb.position):
 				_claim_pointer(-1, mb.position)
 		else:
 			if _touch_id == -1:
@@ -51,7 +112,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
-			if _touch_id == -1:
+			if _touch_id == -1 and _can_claim(st.position):
 				_claim_pointer(st.index, st.position)
 		else:
 			if st.index == _touch_id:
@@ -63,6 +124,11 @@ func _gui_input(event: InputEvent) -> void:
 		if sd.index == _touch_id:
 			_update_vector(sd.position)
 		return
+
+func _can_claim(local_pos: Vector2) -> bool:
+	if not knob_only_activation or _knob == null:
+		return true
+	return (_knob.get_rect() as Rect2).grow(16.0).has_point(local_pos)
 
 func _claim_pointer(id: int, local_pos: Vector2) -> void:
 	_touch_id = id

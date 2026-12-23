@@ -98,6 +98,7 @@ var  tackle_edge_latched := false
 var  stop_ball_edge_latched := false
 var  jump_edge_latched := false
 var  shoot_edge_latched := false
+var suppress_next_shoot_release := false
 var latch_edge_latched := false 
 var ability_toggle_edge_latched := false
 var ability_a1_edge_latched := false
@@ -127,7 +128,7 @@ func _ready() -> void:
 	replication_manager.name = "ReplicationManager"
 	add_child(replication_manager)
 	LoadingUI.show_loading()
-	#_setup_desktop_canvas_ui()
+	_setup_desktop_canvas_ui()
 
 	if multiplayer.is_server():
 		out_bounds.body_entered.connect(_on_ball_out_of_bounds)
@@ -843,7 +844,10 @@ func _update_inputs() -> void:
 		stop_ball_edge_latched = true		
 	# Only allow shoot edge when NOT grappling
 	if !gm and Input.is_action_just_released(_shoot_action()) and not shoot_edge_latched:
-		shoot_edge_latched = true
+		if suppress_next_shoot_release:
+			suppress_next_shoot_release = false
+		else:
+			shoot_edge_latched = true
 	# ⬇️ NEW: toggle input (press once = "edge" event)
 	if Input.is_action_just_pressed("ball_latch") and not latch_edge_latched:
 		 

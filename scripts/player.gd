@@ -76,7 +76,6 @@ var _tackle_phasing: bool = false
 @export var stamina_min_to_dribble: float = 10
 @export var stamina_min_to_stop_ball: float = 10    
 @export var latch_stamina_drain: float = 12.0   # per second while latched
-@export var latch_min_to_start: float = 20.0    # need at least this to turn on
 @export var latch_floor_speed_mul: float = 0.2  # 0.2 = 80% slower on ground
 
 @export var mouse_sens: float = 0.008
@@ -234,7 +233,7 @@ var _ui_charge := 0.0  # client-only visual charge
 @onready var joystick: Node = null
 @onready var aim_joystick: Node = get_node_or_null("/root/World/CanvasLayer/UI/AimJoyStick")
 @export var aim_joy_az_max: float = deg_to_rad(110.0)   # max azimuth at full stick deflection
-@export var aim_hold_time: float = 2.0                   # seconds to hold the aim after releasing the stick
+@export var aim_hold_time: float = 10.0                   # seconds to hold the aim after releasing the stick
 @export var aim_return_ease: float = 0.05                 # how fast it eases back to center after that (lower = slower)
 # Add "tackle": 0.0 to the dictionary
 var _cooldowns := {"shoot": 0.0, "move": 0.0, "jump": 0.0, "tackle": 0.0, "assist_pass": 0.0}
@@ -256,6 +255,8 @@ var _net := {
 	"latch_toggle": false,
 	"assist_pass_pressed": false,
 	"cam_yaw": 0.0,
+	"aim_az": 0.0,
+	"aim_el": 0.0,
 
 	# ✅ ADD THESE:
 	"ability_toggle": false,
@@ -600,6 +601,17 @@ func _local_physics_process(delta: float) -> void:
 		#_handle_player_facing(delta)
 		_update_arrow_position(delta)
 
+func _aim_orbit_basis(reference_dir: Vector3, az: float, el: float) -> Basis:
+	var front: Vector3 = reference_dir.normalized()
+	if front == Vector3.ZERO:
+		front = -global_transform.basis.z
+	var up_ref: Vector3 = Vector3.UP
+	if abs(front.dot(up_ref)) > 0.98:
+		up_ref = Vector3(0, 0, 1)
+	var right: Vector3 = up_ref.cross(front).normalized()
+	var up_s: Vector3 = front.cross(right).normalized()
+	return Basis(right, el) * Basis(up_s, az)
+
 func _update_arrow_position(delta: float) -> void:
 	var ball := _resolve_ball() as RigidBody3D
 	if aim_arrow == null or ball == null or !is_instance_valid(ball) or !aim_active:
@@ -651,15 +663,7 @@ func _update_arrow_position(delta: float) -> void:
 			pivot_pos = (pivot.global_transform.origin if is_owner else pivot.get_global_transform_interpolated().origin)
 
 		var front: Vector3 = (pivot_pos - C).normalized()
-		var up_ref: Vector3 = Vector3.UP
-		if abs(front.dot(up_ref)) > 0.98:
-			up_ref = Vector3(0, 0, 1)
-		var right: Vector3 = up_ref.cross(front).normalized()
-		var up_s: Vector3 = front.cross(right).normalized()
-
-		var basis_az: Basis = Basis(up_s, _aim_az)
-		var basis_el: Basis = Basis(right, _aim_el)
-		var dir: Vector3 = ((basis_el * basis_az) * front).normalized()
+		var dir: Vector3 = (_aim_orbit_basis(front, _aim_az, _aim_el) * front).normalized()
 
 		contact = C + dir * R
 
@@ -1103,26 +1107,55 @@ func perform_dribble_server(direction: int) -> void:
 
 func _handle_shoot_server() -> void:
 
+	if !_btn_just_released("shoot"):
+		return
 
-	if aim_active and current_ball != null and _btn_just_released("shoot"):
+	# Normally current_ball is populated by KickArea.
+	# If not, check what is currently inside the KickArea.
+	if current_ball == null or !is_instance_valid(current_ball):
+		for body in kick_area.get_overlapping_bodies():
+			if body is RigidBody3D and body.is_in_group("ball"):
+				current_ball = body as RigidBody3D
+				current_ball_path = current_ball.get_path()
+				aim_active = true
+				break
+
+	if aim_active and current_ball != null and is_instance_valid(current_ball):
 		_kick_at_contact_server()
 
 func _kick_at_contact_server() -> void:
 	if current_ball == null or !is_instance_valid(current_ball):
 		return
 
+	# A shot always wins over an existing latch.
+	_release_latch_for_shot(current_ball)
+
 	if _charge <= 0.0:
 		return
 
 	# -----------------------------------------
-	# SHOOT DIRECTION = MOVEMENT INPUT DIRECTION
+	# BASE DIRECTION = your existing directional shoot (movement input), unchanged
 	# -----------------------------------------
-	var dir := _get_shoot_direction_server()
-
-	if dir.length_squared() < 0.0001:
+	var base_dir := _get_shoot_direction_server()
+	if base_dir.length_squared() < 0.0001:
 		return
+	base_dir = base_dir.normalized()
 
-	dir = dir.normalized()
+	# -----------------------------------------
+	# AIM ARROW = curve layered on top. az/el both 0 (arrow untouched)
+	# => identity rotation => pure directional shoot, nothing changes.
+	# -----------------------------------------
+	var C := current_ball.global_transform.origin
+	var pivot := get_node_or_null("AimPivot") as Node3D
+	var pivot_pos: Vector3 = (pivot.global_transform.origin if is_instance_valid(pivot) else global_transform.origin)
+	var front: Vector3 = (pivot_pos - C).normalized()
+
+	var az := float(_net.get("aim_az", 0.0))
+	var el := float(_net.get("aim_el", 0.0))
+	var curve_rot: Basis = _aim_orbit_basis(front, az, el)
+
+	var contact_dir: Vector3 = (curve_rot * (-base_dir)).normalized()
+	var dir: Vector3 = -contact_dir
 
 	# -----------------------------------------
 	# POWER FROM CHARGE
@@ -1132,18 +1165,8 @@ func _kick_at_contact_server() -> void:
 	var strength: float = kick_force * pow(q, exponent)
 
 	var J := dir * strength
-
-	# -----------------------------------------
-	# Kick the ball from the opposite side of
-	# the ball relative to the desired direction.
-	#
-	# Example:
-	#     shoot right  -> hit left side
-	#     shoot left   -> hit right side
-	#     shoot forward -> hit back side
-	# -----------------------------------------
 	var R := _get_ball_radius(current_ball)
-	var contact_offset := -dir * R
+	var contact_offset := contact_dir * R
 
 	current_ball.sleeping = false
 
@@ -1297,7 +1320,9 @@ func _latch_ball_server(ball: RigidBody3D) -> void:
 	ball.freeze = true
 	ball.linear_velocity  = Vector3.ZERO
 	ball.angular_velocity = Vector3.ZERO
-	ball.collision_layer = 0
+	# Keep the ball visible to other players' KickAreas.
+	# Disable its physics collisions while it is being held.
+	ball.collision_layer = _saved_ball_layer
 	ball.collision_mask  = 0
 
 	_latch_shape.radius = _get_ball_radius_world(ball) + latch_cast_margin
@@ -1313,6 +1338,34 @@ func _latch_ball_server(ball: RigidBody3D) -> void:
 	if _is_latch_touching_layer(latch_stuck_layer, ball.global_position):
 		_latch_stuck = true
 		_latch_stuck_player_pos = global_position
+
+func _release_latch_for_shot(ball: RigidBody3D) -> void:
+	if ball == null or !is_instance_valid(ball):
+		return
+
+	for n in get_tree().get_nodes_in_group("players"):
+		var p := n as Player
+		if p == null:
+			continue
+
+		if !p.ball_latched:
+			continue
+
+		if p._latched_ball != ball:
+			continue
+
+		# Release the ball from whoever is currently latching it.
+		p.latch_mode_active = false
+		p._unlatch_ball_server()
+
+		# If somebody else shot our ball, clear the old owner's targeting state.
+		if p != self:
+			p.current_ball = null
+			p.current_ball_path = NodePath("")
+			p.aim_active = false
+			p._show_arrow(false)
+
+		return
 
 func _ball_within_latch_range(ball: Node3D) -> bool:
 	if ball == null or !is_instance_valid(ball):
@@ -1353,11 +1406,7 @@ func _handle_latch_mode_server(delta: float) -> void:
 			return
 
 		# Otherwise trying to toggle ON:
-		# 1) Need stamina
-		if _stamina < latch_min_to_start:
-			return
-
-		# 2) Need a ball AND it must be close enough RIGHT NOW
+		# Need a ball AND it must be close enough RIGHT NOW
 		var ball := _resolve_ball()
 		if ball == null or !is_instance_valid(ball):
 			return

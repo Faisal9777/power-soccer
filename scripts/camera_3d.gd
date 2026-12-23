@@ -23,6 +23,9 @@ extends Camera3D
 var rotation_manager : LocalController
 
 var _look_touch_id: int = -1
+@export var button_drag_cancel_px: float = 28.0
+var _pending_btn_touch: Dictionary = {}
+var _shoot_button_cache: TouchScreenButton = null
 @onready var aim_joystick: Control = get_node_or_null("/root/World/CanvasLayer/UI/AimJoyStick") as Control
 
 @export var lead_factor: float = 0.0   # (not used yet) try 0.1..0.25 to lead targets slightly
@@ -114,10 +117,13 @@ func _touch_on_joystick(pos: Vector2) -> bool:
 
 func _touch_on_aim_joystick(pos: Vector2) -> bool:
 	if is_instance_valid(aim_joystick) and aim_joystick.is_visible_in_tree():
-		var g_pos := aim_joystick.global_position
-		var g_scale := aim_joystick.get_global_transform().get_scale()
-		var g_size := Vector2(aim_joystick.size.x * abs(g_scale.x), aim_joystick.size.y * abs(g_scale.y))
-		var margin := 24.0
+		var knob := aim_joystick.get_node_or_null("Knob") as Control
+		if knob == null:
+			return false
+		var g_pos := knob.global_position
+		var g_scale := knob.get_global_transform().get_scale()
+		var g_size := Vector2(knob.size.x * abs(g_scale.x), knob.size.y * abs(g_scale.y))
+		var margin := 20.0
 		var rect := Rect2(g_pos - Vector2(margin, margin), g_size + Vector2(margin * 2.0, margin * 2.0))
 		return rect.has_point(pos)
 	return false
@@ -196,7 +202,6 @@ func _unhandled_input(event: InputEvent) -> void:
 func _input(event: InputEvent) -> void:
 	if not _is_mobile:
 		return
-	# Don't process camera touch input while paused/frozen.
 	if _is_frozen:
 		return
 
@@ -205,20 +210,62 @@ func _input(event: InputEvent) -> void:
 		if st.pressed:
 			if _touch_on_joystick(st.position) or _touch_on_aim_joystick(st.position):
 				return
+			var btn := _button_at(st.position)
+			if btn != null:
+				_pending_btn_touch[st.index] = {"btn": btn, "start": st.position}
+				return
 			if _look_touch_id == -1:
 				_look_touch_id = st.index
 		else:
 			if st.index == _look_touch_id:
 				_look_touch_id = -1
+			_pending_btn_touch.erase(st.index)
 
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
+
+		if _pending_btn_touch.has(sd.index):
+			var info: Dictionary = _pending_btn_touch[sd.index]
+			if (info["start"] as Vector2).distance_to(sd.position) <= button_drag_cancel_px:
+				return
+			_pending_btn_touch.erase(sd.index)
+			_handle_button_drag_cancel(info["btn"])
+			if _look_touch_id == -1:
+				_look_touch_id = sd.index
+
 		if sd.index == _look_touch_id and rotation_manager != null:
 			var sy: float = (1.0 if invert_y else -1.0)
-			# Write directly to camera's own _yaw/_pitch — never overwritten by reconciliation
 			_yaw -= sd.relative.x * rotation_manager.mouse_sens
 			_pitch += sd.relative.y * rotation_manager.mouse_sens * sy
 			_pitch = clamp(_pitch, rotation_manager.min_pitch, rotation_manager.max_pitch)
+
+func _button_at(pos: Vector2) -> TouchScreenButton:
+	var ui_node := get_node_or_null("/root/World/CanvasLayer/UI")
+	if not is_instance_valid(ui_node):
+		return null
+	for child in ui_node.find_children("*", "TouchScreenButton", true, false):
+		var b := child as TouchScreenButton
+		if not is_instance_valid(b) or not b.visible or b.texture_normal == null:
+			continue
+		var g_scale := b.get_global_transform().get_scale()
+		var g_size := Vector2(b.texture_normal.get_size().x * abs(g_scale.x), b.texture_normal.get_size().y * abs(g_scale.y))
+		if Rect2(b.global_position, g_size).has_point(pos):
+			return b
+	return null
+
+func _get_shoot_button() -> TouchScreenButton:
+	if is_instance_valid(_shoot_button_cache):
+		return _shoot_button_cache
+	var ui_node := get_node_or_null("/root/World/CanvasLayer/UI")
+	if is_instance_valid(ui_node) and "shoot_button" in ui_node:
+		_shoot_button_cache = ui_node.shoot_button
+	return _shoot_button_cache
+
+func _handle_button_drag_cancel(btn: TouchScreenButton) -> void:
+	if btn == _get_shoot_button():
+		var world_node := get_node_or_null("/root/World")
+		if is_instance_valid(world_node) and "suppress_next_shoot_release" in world_node:
+			world_node.set("suppress_next_shoot_release", true)
 
 # Returns the camera's live yaw (for player_controller to snapshot)
 func get_cam_yaw() -> float:

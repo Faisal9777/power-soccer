@@ -41,6 +41,10 @@ func process_input(delta):
 	else:
 		input["move_magnitude"] = 1.0
 
+	if is_instance_valid(player):
+		input["aim_az"] = player._aim_az
+		input["aim_el"] = player._aim_el
+
 	_apply_inputs(input, delta)
 
 	if not input.has("yaw"):

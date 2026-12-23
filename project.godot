@@ -29,6 +29,7 @@ BlockingOverlay="*res://scenes/BlockingOverlay.tscn"
 TaskScheduler="*res://scripts/utility/task_scheduler.gd"
 StateHandler="*res://scripts/state_handler.gd"
 AuthManager="*res://scripts/autoload/auth_manager.gd"
+Billing="*res://scripts/autoload/billing_manager.gd"
 
 [display]
 
@@ -41,7 +42,7 @@ movie_writer/fps=30
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/GoogleSignInPlugin/plugin.cfg")
+enabled=PackedStringArray("res://addons/GodotGooglePlayBilling/godot-google-play-billing/export_scripts/plugin.cfg", "res://addons/GodotGooglePlayBilling/plugin.cfg", "res://addons/GoogleSignInPlugin/plugin.cfg")
 
 [input]
 

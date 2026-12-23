@@ -1,0 +1,47 @@
+[gd_scene load_steps=5 format=3 uid="uid://hhy743jviwcp"]
+
+[ext_resource type="Script" uid="uid://d0vxpnmc2d87d" path="res://environment/sunset_ocean.gd" id="1_script"]
+[ext_resource type="Shader" uid="uid://dokgwha1sy4sk" path="res://environment/sunset_ocean_water.gdshader" id="2_water_shader"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_ocean"]
+render_priority = 0
+shader = ExtResource("2_water_shader")
+shader_parameter/ocean_color = Color(0.012, 0.165, 0.345, 1)
+shader_parameter/mid_color = Color(0.020, 0.375, 0.515, 1)
+shader_parameter/crest_color = Color(0.055, 0.875, 0.775, 1)
+shader_parameter/foam_color = Color(0.920, 0.980, 1.000, 1)
+shader_parameter/foam_shadow = Color(0.320, 0.610, 0.785, 1)
+shader_parameter/sky_rose_color = Color(0.760, 0.380, 0.550, 1)
+shader_parameter/horizon_color = Color(1.000, 0.505, 0.165, 1)
+shader_parameter/sun_color = Color(1.000, 0.760, 0.220, 1)
+shader_parameter/sun_core_color = Color(1.000, 0.960, 0.700, 1)
+shader_parameter/sun_direction = Vector3(0, 0.105, -0.995)
+shader_parameter/wave_speed = 0.62
+shader_parameter/wave_height = 1.55
+shader_parameter/wave_scale = 0.082
+shader_parameter/foam_amount = 0.78
+shader_parameter/sss_strength = 1.15
+shader_parameter/sun_path_width = 135.0
+shader_parameter/sun_intensity = 1.05
+shader_parameter/horizon_fade_start = 360.0
+shader_parameter/horizon_fade_end = 880.0
+shader_parameter/brightness = 1.00
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_ocean"]
+size = Vector2(1800, 1800)
+subdivide_width = 160
+subdivide_depth = 160
+
+[node name="SunsetOcean" type="Node3D"]
+script = ExtResource("1_script")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-1, 9.1381684e-09, -8.694387e-08, 0, 0.9945219, 0.104528464, 8.742278e-08, 0.104528464, -0.9945219, 0, 0, 0)
+light_color = Color(1, 0.75, 0.44, 1)
+light_energy = 0.85
+
+[node name="Ocean" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -10, 0)
+material_override = SubResource("ShaderMaterial_ocean")
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_ocean")

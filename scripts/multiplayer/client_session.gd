@@ -131,6 +131,11 @@ func _on_request_completed(result, response_code, headers, body):
 	if _timeout_timer:
 		_timeout_timer.timeout.disconnect(_on_request_timeout)
 		_timeout_timer = null
+	#Payment code
+	#if response_code == 402:
+		#BlockingOverlay.hide()
+		#Billing.paywall_requested.emit()
+		#return
 	if response_code != 200:
 		BlockingOverlay.hide()
 		print("Failed")
