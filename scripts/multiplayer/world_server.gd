@@ -256,7 +256,8 @@ func _handle_ready_event(value) -> void:
 	_peers_ready += 1
 	if _peers_ready == GameState.roster.size():
 		_game.start_countdown_server()
-		broadcast_id = TaskScheduler.schedule(60, _broadcast_snapshots)
+		if broadcast_id == -1:
+			broadcast_id = TaskScheduler.schedule(60, _broadcast_snapshots)
 		can_process = true
 
 func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node, controllers) -> void:
@@ -316,9 +317,13 @@ func _on_game_end(game_end_data) -> void:
 		SessionManager.change_state(NetCodes.States.LOBBY)
 
 func _on_game_reset(game_data) -> void:
+	# Every reset (kickoff and after each goal) collects a fresh set of GAME_READYs.
+	_peers_ready = 0
 	_network_endpoint.rpc(NetCodes.Rpc.INPUT_STREAM, NetCodes.Msg.GAME_BEGIN, game_data)
 	if _is_also_player:
 		_client_game.start_game(game_data)
+		# The host never sends GAME_READY over the network, so count it here.
+		_handle_ready_event({"id": multiplayer.get_unique_id()})
 
 func _debug_data(roster: Dictionary, ingame: Node, ball_scene: Node, blue_spawns: Node, red_spawns: Node) -> void:
 	print("--- BUILD DATA DEBUG ---")
