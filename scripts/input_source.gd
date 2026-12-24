@@ -16,6 +16,14 @@ var _tackle_cd_local := 0.0
 var _pass_cd_local := 0.0
 
 var _mouse_delta := Vector2.ZERO
+var _suppress_shoot_release := false
+
+## On-screen movement stick (mobile only). Set by whoever creates this node.
+var move_stick: Control = null
+
+## Call when a touch on the shoot button turns into a camera drag.
+func suppress_next_shoot_release() -> void:
+	_suppress_shoot_release = true
 
 func _input(event):
 	if event is InputEventMouseMotion:
@@ -59,7 +67,10 @@ func _update_inputs() -> void:
 		stop_ball_edge_latched = true		
 	# Only allow shoot edge when NOT grappling
 	if !gm and Input.is_action_just_released(_shoot_action()) and not shoot_edge_latched:
-		shoot_edge_latched = true
+		if _suppress_shoot_release:
+			_suppress_shoot_release = false
+		else:
+			shoot_edge_latched = true
 	# ⬇️ NEW: toggle input (press once = "edge" event)
 	if Input.is_action_just_pressed("ball_latch") and not latch_edge_latched:
 		 

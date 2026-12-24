@@ -68,21 +68,6 @@ func process_input(delta):
 
 	var input = _generate_input()
 
-	if is_mobile and is_instance_valid(joystick):
-		input["mvx"] = joystick.vector.x
-		input["mvz"] = joystick.vector.y
-		input["move_magnitude"] = joystick.mag
-
-		# Get camera orientation BEFORE movement prediction.
-		if is_instance_valid(cam):
-			look_yaw = cam.get_cam_yaw()
-			look_pitch = cam.get_cam_pitch()
-
-		input["yaw"] = look_yaw
-		input["pitch"] = look_pitch
-	else:
-		input["move_magnitude"] = 1.0
-
 	_apply_inputs(input, delta)
 
 	if not input.has("yaw"):

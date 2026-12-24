@@ -88,7 +88,7 @@ func _get_player_movement(input) -> Dictionary:
 		"mvx": mvx,
 		"mvz": mvz,
 		"sprint": bool(input.get("sprint", false)),
-		"move_magnitude": 1.0
+		"move_magnitude": clampf(float(input.get("move_magnitude", 1.0)), 0.0, 1.0)
 	}
 
 func _generate_facing_direction_with_input(input) -> void:

@@ -100,7 +100,7 @@ func _ready() -> void:
 	# Popup buttons
 	btn_find.pressed.connect(_on_find_server)
 	btn_create.pressed.connect(_on_create_cloud_server)
-	#btn_connect.pressed.connect(_on_connect_to_ip)
+ 	#btn_connect.pressed.connect(_on_connect_to_ip)
 	btn_lan_create.pressed.connect(_on_create_server)
 	# Network callbacks while we are on the title screen
 	Network.connection_failed.connect(_on_connection_failed)
@@ -381,19 +381,41 @@ func _on_create_server() -> void:
 	_open_create_server_popup(true)
 func _on_create_cloud_server() -> void:
 	_open_create_server_popup(false)
-#func _on_connect_to_ip() -> void:
-#
-	#GameState.is_host = false
-	#GameState.reset_lobby()
-	#GameState.player_name = Settings.player_name
-	#GameState.id = randi()
-	#GameState.roster[GameState.id] = {"name": GameState.player_name, "ready": false}
-#
-	#_set_status("Connecting to %s…" % ip)
-	#_set_connect_ui_enabled(false)
-#
-	## Use the typed IP here:
-	#Network.join(ip)
+	#if not Billing.entitled:
+		#await Billing.refresh_status(false) # catches a subscription bought on another device
+	#if Billing.entitled:
+		#_open_create_server_popup(false)
+	#else:
+		#_show_paywall()
+
+#func _show_paywall() -> void:
+	#var dlg := ConfirmationDialog.new()
+	#dlg.title = "Subscription required"
+	#dlg.dialog_text = "Creating a cloud server needs an active Power Soccer subscription.\nThe price and billing period are shown at checkout. You can cancel anytime in Google Play."
+	#dlg.ok_button_text = "Subscribe"
+	#dlg.cancel_button_text = "Not now"
+	#add_child(dlg)
+	#dlg.confirmed.connect(func():
+		#dlg.queue_free()
+		#var ok: bool = await Billing.subscribe()
+		#if ok:
+			#_open_create_server_popup(false)
+	#)
+	#dlg.canceled.connect(dlg.queue_free)
+	#dlg.popup_centered()
+##func _on_connect_to_ip() -> void:
+##
+	##GameState.is_host = false
+	##GameState.reset_lobby()
+	##GameState.player_name = Settings.player_name
+	##GameState.id = randi()
+	##GameState.roster[GameState.id] = {"name": GameState.player_name, "ready": false}
+##
+	##_set_status("Connecting to %s…" % ip)
+	##_set_connect_ui_enabled(false)
+##
+	### Use the typed IP here:
+	##Network.join(ip)
 
 func get_lan_ip() -> String:
 	for addr in IP.get_local_addresses():  # PackedStringArray of addresses

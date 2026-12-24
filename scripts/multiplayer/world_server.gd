@@ -277,6 +277,8 @@ func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node,
 			var cam = get_node_or_null(ObjectPath.CAMERA) as Camera3D
 			cam.init(node, joystick)
 			var input_source = NodeUtils.init_input_source(self)
+			input_source.move_stick = joystick
+			cam.shoot_drag_cancelled.connect(input_source.suppress_next_shoot_release)
 			var input_buffer = LocalInputBuffer.new(input_source)
 			# Give the buffer a reference to World so it can read and consume
 			# edge-latch action flags (jump, tackle, latch, abilities, etc.)
@@ -285,7 +287,6 @@ func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node,
 			if world:
 				input_buffer.world_node = world
 			p_controller = LocalController.new(node, peer_id, name, team, cam, ball, joystick, input_buffer)
-			p_controller.get_body_mesh().visible = false
 			controllers.append(p_controller)
 		else:
 			

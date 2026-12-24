@@ -31,4 +31,7 @@ mono_crash.*.json
 # Local development files
 /android/
 project_code.txt
+project_scenes.txt
 combine_code.py
+combine_scenes.py
+*.bak

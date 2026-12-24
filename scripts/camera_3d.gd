@@ -10,7 +10,7 @@ extends Camera3D
 @export var distance: float = 0.0          # ✅ start in first-person
 @export var min_distance: float = 0.0      # FP distance
 @export var max_distance: float = 10.0
-@export var goal_third_person_distance: float = 6.0  # TP distance when toggled
+@export var goal_third_person_distance: float = 3.0  # TP distance when toggled
 
 @export var invert_y: bool = false
 @export var follow_speed: float = 12.0
@@ -20,16 +20,21 @@ extends Camera3D
 
 @onready var _is_mobile: bool = OS.has_feature("mobile")
 
+## A touch that started on the shoot button turned into a camera drag.
+signal shoot_drag_cancelled
+
 var rotation_manager : LocalController
 
 var _look_touch_id: int = -1
+@export var button_drag_cancel_px: float = 28.0
+var _pending_btn_touch: Dictionary = {}
+var _shoot_button_cache: TouchScreenButton = null
+@onready var aim_joystick: Control = get_node_or_null("/root/World/CanvasLayer/UI/AimJoyStick") as Control
 
 @export var lead_factor: float = 0.0   # (not used yet) try 0.1..0.25 to lead targets slightly
 
 var _dy_accum: float = 0.0    # yaw delta since last read
 var _dp_accum: float = 0.0    # pitch delta since last read
-@export var self_layer_ui: int = 19
-var _self_layer_mask: int
 var _aim_mode: bool = false
 var _target: Node3D
 var _follow_target: Node3D
@@ -47,7 +52,6 @@ var _is_frozen := false
 @export var front_is_plus_z: bool = true
 var is_debugging := false
 func _ready() -> void:
-	_self_layer_mask = 1 << (self_layer_ui - 1)
 	_target = get_node_or_null(target_path)
 	_target_ball = get_node_or_null("Ball")
 	activate()
@@ -87,6 +91,7 @@ func set_joystick(n: Control) -> void:
 
 func set_rotation_source(r_manager : LocalController) -> void:
 	rotation_manager = r_manager
+	_apply_fp_tp_self_visibility()
 
 # ----------------------------
 # Activation / Deactivation API
@@ -109,6 +114,19 @@ func _touch_on_joystick(pos: Vector2) -> bool:
 		var g_scale := joystick.get_global_transform().get_scale()
 		var g_size := Vector2(joystick.size.x * abs(g_scale.x), joystick.size.y * abs(g_scale.y))
 		var margin := 24.0
+		var rect := Rect2(g_pos - Vector2(margin, margin), g_size + Vector2(margin * 2.0, margin * 2.0))
+		return rect.has_point(pos)
+	return false
+
+func _touch_on_aim_joystick(pos: Vector2) -> bool:
+	if is_instance_valid(aim_joystick) and aim_joystick.is_visible_in_tree():
+		var knob := aim_joystick.get_node_or_null("Knob") as Control
+		if knob == null:
+			return false
+		var g_pos := knob.global_position
+		var g_scale := knob.get_global_transform().get_scale()
+		var g_size := Vector2(knob.size.x * abs(g_scale.x), knob.size.y * abs(g_scale.y))
+		var margin := 20.0
 		var rect := Rect2(g_pos - Vector2(margin, margin), g_size + Vector2(margin * 2.0, margin * 2.0))
 		return rect.has_point(pos)
 	return false
@@ -187,29 +205,68 @@ func _unhandled_input(event: InputEvent) -> void:
 func _input(event: InputEvent) -> void:
 	if not _is_mobile:
 		return
-	# Don't process camera touch input while paused/frozen.
 	if _is_frozen:
 		return
 
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
-			if _touch_on_joystick(st.position):
+			if _touch_on_joystick(st.position) or _touch_on_aim_joystick(st.position):
+				return
+			var btn := _button_at(st.position)
+			if btn != null:
+				_pending_btn_touch[st.index] = {"btn": btn, "start": st.position}
 				return
 			if _look_touch_id == -1:
 				_look_touch_id = st.index
 		else:
 			if st.index == _look_touch_id:
 				_look_touch_id = -1
+			_pending_btn_touch.erase(st.index)
 
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
+
+		if _pending_btn_touch.has(sd.index):
+			var info: Dictionary = _pending_btn_touch[sd.index]
+			if (info["start"] as Vector2).distance_to(sd.position) <= button_drag_cancel_px:
+				return
+			_pending_btn_touch.erase(sd.index)
+			_handle_button_drag_cancel(info["btn"])
+			if _look_touch_id == -1:
+				_look_touch_id = sd.index
+
 		if sd.index == _look_touch_id and rotation_manager != null:
 			var sy: float = (1.0 if invert_y else -1.0)
-			# Write directly to camera's own _yaw/_pitch — never overwritten by reconciliation
 			_yaw -= sd.relative.x * rotation_manager.mouse_sens
 			_pitch += sd.relative.y * rotation_manager.mouse_sens * sy
 			_pitch = clamp(_pitch, rotation_manager.min_pitch, rotation_manager.max_pitch)
+
+func _button_at(pos: Vector2) -> TouchScreenButton:
+	var ui_node := get_node_or_null("/root/World/CanvasLayer/UI")
+	if not is_instance_valid(ui_node):
+		return null
+	for child in ui_node.find_children("*", "TouchScreenButton", true, false):
+		var b := child as TouchScreenButton
+		if not is_instance_valid(b) or not b.visible or b.texture_normal == null:
+			continue
+		var g_scale := b.get_global_transform().get_scale()
+		var g_size := Vector2(b.texture_normal.get_size().x * abs(g_scale.x), b.texture_normal.get_size().y * abs(g_scale.y))
+		if Rect2(b.global_position, g_size).has_point(pos):
+			return b
+	return null
+
+func _get_shoot_button() -> TouchScreenButton:
+	if is_instance_valid(_shoot_button_cache):
+		return _shoot_button_cache
+	var ui_node := get_node_or_null("/root/World/CanvasLayer/UI")
+	if is_instance_valid(ui_node) and "shoot_button" in ui_node:
+		_shoot_button_cache = ui_node.shoot_button
+	return _shoot_button_cache
+
+func _handle_button_drag_cancel(btn: TouchScreenButton) -> void:
+	if btn == _get_shoot_button():
+		shoot_drag_cancelled.emit()
 
 # Returns the camera's live yaw (for player_controller to snapshot)
 func get_cam_yaw() -> float:
@@ -370,19 +427,16 @@ func set_first_person_view() -> void:
 	_apply_fp_tp_self_visibility()
 
 func _apply_fp_tp_self_visibility() -> void:
-	return
-	if distance <= 0.05:
-		# First person:
-		# hide player body
-		cull_mask &= ~RenderLayers.PLAYER_BODY_MASK
-	else:
-		# Third person:
-		# show player body
-		cull_mask |= RenderLayers.PLAYER_BODY_MASK
-
-	# Always show UI-related visuals
+	# Other players are always visible, FP or TP.
+	cull_mask |= RenderLayers.PLAYER_BODY_MASK
 	cull_mask |= RenderLayers.PLAYER_UI_MASK
 
+	# Hide/show my own body directly - true in third person, false in first person.
+	if is_instance_valid(rotation_manager):
+		var mesh := rotation_manager.get_body_mesh()
+		if is_instance_valid(mesh):
+			mesh.visible = distance > 0.05
+	
 func _compute_desired_camera_position(target_transform: Transform3D, fwd_3d: Vector3) -> Vector3:
 	var focus := (
 		target_transform.origin

@@ -269,8 +269,10 @@ func _resolve_players_from_roster(rosters) -> void:
 			add_child(scheduler)
 			var cam = get_node_or_null(ObjectPath.CAMERA) as Camera3D
 			cam.init(proxy, joystick)
-			var input_buffer = LocalInputBuffer.new(NodeUtils.init_input_source(self))
-			p_controller = PlayerController.new(node, node_id, name, team, cam, ball, joystick, self, input_buffer, scheduler)
+			var input_source = NodeUtils.init_input_source(self)
+			input_source.move_stick = joystick
+			cam.shoot_drag_cancelled.connect(input_source.suppress_next_shoot_release)
+			var input_buffer = LocalInputBuffer.new(input_source)
 			# Give the buffer a reference to World so it can read and consume
 			# edge-latch action flags (jump, tackle, latch, abilities, etc.)
 			# that world.gd::_update_inputs() sets each physics tick.
@@ -278,7 +280,6 @@ func _resolve_players_from_roster(rosters) -> void:
 			if world:
 				input_buffer.world_node = world
 			p_controller = PlayerController.new(node, node_id, name, team, cam, ball, joystick, self, input_buffer, scheduler)
-			p_controller.get_body_mesh().visible = false
 			proxy.init(node, p_controller)
 			controllers.append(p_controller)
 		else:
