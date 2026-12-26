@@ -78,7 +78,7 @@ func process_input_dictionary(msg : int, value : Dictionary) -> void:
 		sync_init(value)
 	
 	elif msg == NetCodes.Msg.GAME_END:
-		_game.end_game(value)
+		_game.end_game(value.get("scene"))
 	
 	elif msg == NetCodes.Msg.SNAPSHOTS:
 		_store_snapshots(value)

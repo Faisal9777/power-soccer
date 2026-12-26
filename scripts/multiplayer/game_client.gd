@@ -233,9 +233,12 @@ func _position_players() -> void:
 func start_game(game_data) -> void:
 	_position_players2(game_data)
 
-func end_game(value : Dictionary) -> void:
-	var scene := value.get(multiplayer.get_unique_id(), NodePath("")) as NodePath
-	GameState.game_results = state.game_data
+#func end_game(value : Dictionary) -> void:
+	#var scene := value.get(multiplayer.get_unique_id(), NodePath("")) as NodePath
+	#GameState.game_results = state.game_data
+	#_end_match(scene)
+
+func end_game(scene) -> void:
 	_end_match(scene)
 
 func _position_players2(game_data) -> void:
@@ -265,7 +268,8 @@ func _init_entry(pid: int, name: String, team: int) -> void:
 		#_scoreboard_instance.set_stats(stats_array)
 func _end_match(scene_path_to_load: String) -> void:
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	get_tree().change_scene_to_file(scene_path_to_load)
+	var res = get_tree().change_scene_to_file(scene_path_to_load)
+	print(res)
 
 func _show_banner_for(text: String, seconds: float) -> void:
 	if _countdown_label == null:  # or is_instance_valid(_countdown_label)

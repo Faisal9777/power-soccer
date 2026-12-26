@@ -314,11 +314,11 @@ func _process_game_end() -> void:
 		blue_scene = lose_scene_path
 		red_scene = win_scene_path
 	var game_end_data = {}
-	for controller in p_controllers:
-		if GameState.is_blue(controller.id):
-			game_end_data[controller.id] = blue_scene
+	for player_id in GameState.roster.keys():
+		if GameState.is_blue(player_id):
+			game_end_data[player_id] = blue_scene
 		else:
-			game_end_data[controller.id] = red_scene
+			game_end_data[player_id] = red_scene
 	game_end.emit(game_end_data)
 
 func _stop_all_process() -> void:

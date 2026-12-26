@@ -304,13 +304,27 @@ func _on_all_peers_left() -> void:
 	print("all peers has lleft has been called in the world server")
 	SessionManager.change_state(NetCodes.States.LOBBY)
 
+#func _on_game_end(game_end_data) -> void:
+	#await get_tree().create_timer(3).timeout
+	#_replication_manager.stop()
+	#_network_endpoint.rpc(NetCodes.Rpc.INPUT_STREAM, NetCodes.Msg.GAME_END, game_end_data)
+	#for player in player_to_remove:
+		#GameState.roster.erase(player)
+		#print("debug world server, game ended removed disconnected player from the session after which the pllayer to remove contains: ", player_to_remove)
+	#if _is_also_player:
+		#_client_game.end_game(game_end_data)
+	#else:
+		#SessionManager.change_state(NetCodes.States.LOBBY)
+
 func _on_game_end(game_end_data) -> void:
 	await get_tree().create_timer(3).timeout
 	_replication_manager.stop()
-	_network_endpoint.rpc(NetCodes.Rpc.INPUT_STREAM, NetCodes.Msg.GAME_END, game_end_data)
 	for player in player_to_remove:
 		GameState.roster.erase(player)
 		print("debug world server, game ended removed disconnected player from the session after which the pllayer to remove contains: ", player_to_remove)
+	for player in game_end_data:
+		print("debug world server, game ended data from the ggame contains: ", player)
+		StateHandler.send_data_id(player, {"message" : NetCodes.Msg.GAME_END, "value" : {"scene" : game_end_data[player]}})
 	if _is_also_player:
 		_client_game.end_game(game_end_data)
 	else:
