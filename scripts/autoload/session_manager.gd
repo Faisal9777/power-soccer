@@ -19,9 +19,7 @@ func create_cloud_server_session(session_path: String, id, port) -> Node:
 	return await _create_server_session(session_path, transport_method, id, port)
 
 func create_client_session(session_path: String) -> Node:
-	var endpoint = _get_endpoint("discovery")
-	print("debug session manager, the endpoint during client session creation; ", endpoint)
-	var discovery = CloudDiscovery.new(endpoint, self)
+	var discovery = CloudDiscovery.new(self)
 	session_node = await _create_node(session_path, SESSION_NAME)
 	session_node.setup(discovery)
 	return session_node

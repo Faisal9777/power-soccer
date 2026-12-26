@@ -143,6 +143,9 @@ func is_in_game() -> bool:
 		return true
 	return false
 
+func debug_end_game() -> void:
+	_process_game_end()
+
 func _start_clock_server() -> void:
 	var now := Time.get_ticks_msec()
 	_end_ms = now + _duration_sec * 1000

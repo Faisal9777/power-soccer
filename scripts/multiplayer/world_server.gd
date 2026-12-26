@@ -72,6 +72,8 @@ func start_init(players: Dictionary,
 	StateHandler.send_data({"message" : NetCodes.state_message.CHANGE_STATE,"value" : {"state" : NetCodes.States.WORLD,"state_data" : roster}})
 
 func handle_data(val) -> StateResponse:
+	if GameState.is_debug:
+		_game.debug_end_game()
 	var msg = val.get("message")
 	var value = val.get("value")
 	if msg == NetCodes.Msg.INPUTS:

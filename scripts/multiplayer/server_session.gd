@@ -166,9 +166,9 @@ func _on_server_found(info):
 func _on_peer_left(id):
 	var status = StateHandler.handle_data({"message" : NetCodes.state_message.PLAYER_DISCONNECT, "value" : {"id" : id}})
 	if status.is_ok:
-		print("debug server session, on peer left with the status that was sent from state is: ", status)
+		print("debug server session, on peer left with the status that was sent from state is: ", status.body)
 		var user_id = status.body.get("user_id")
-		_notify_backend(user_id, NetCodes.backend.PLAYER_DISCONNECTED)
+		_notify_backend(int(user_id), NetCodes.backend.PLAYER_DISCONNECTED)
 
 func _srv_register_player(payload: Dictionary):
 	var id = payload.get("id", 0)
@@ -224,6 +224,7 @@ func _notify_backend(user_id: int, message, session_token = "") -> bool:
 		"user_id": user_id,
 		"server_id": server_info.get("id")
 	})
+	print("debug server sessioon, notifying backend with body: ", body)
 	var res = await _transport_method.post(message, body, session_token) == HTTPClient.RESPONSE_OK
 	print("the res from _notify_player_joined is: ", res)
 	return res

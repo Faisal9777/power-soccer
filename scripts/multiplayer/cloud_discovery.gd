@@ -8,8 +8,8 @@ var can_search = false
 var endpoint: String
 var http_service: HttpService
 
-func _init(base_endpoint: String, node):
-	endpoint = base_endpoint
+func _init(node):
+	endpoint = Config.get_lobby_endpoint()
 	http_service = HttpService.new(node)
 	http_service.request_completed.connect(_on_request_completed)
 

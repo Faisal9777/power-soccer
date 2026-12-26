@@ -36,7 +36,8 @@ enum Lobby_action {
 
 const backend = {
 	PLAYER_JOINED = "/player-joined",
-	PLAYER_DISCONNECTED = "/player-disconnected"
+	PLAYER_DISCONNECTED = "/player-disconnected",
+	LOBBIES = "/lobbies"
 }
 
 enum MatchAction {

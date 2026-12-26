@@ -14,7 +14,12 @@ func load_config() -> void:
 
 # Safe getter (does NOT override Node.get)
 func get_value(key: String, default_value = null):
+	if not default_value and data.is_empty():
+		load_config()
 	return data.get(key, default_value)
+
+func get_lobby_endpoint():
+	return get_value("discovery")
 
 # -------------------------
 # Internal helpers
