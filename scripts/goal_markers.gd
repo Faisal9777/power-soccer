@@ -1,4 +1,5 @@
 
+
 # GoalMarkerHUD.gd (Godot 4.x)
 extends Control
 
@@ -97,13 +98,17 @@ func _update_marker(
 		return
 
 	var cam_forward := -cam_xf.basis.z
-	var in_front := cam_forward.dot(to_target) > 0.0
-
-	var screen_pos: Vector2 = cam.unproject_position(world_pos)
-
-	var pos := screen_pos
+	var depth := cam_forward.dot(to_target)
+	var in_front := depth > 0.05
 
 	var screen_center := vp_size * 0.5
+
+	# Only unproject points that are safely in front of the camera
+	var screen_pos := screen_center
+	if in_front:
+		screen_pos = cam.unproject_position(world_pos)
+
+	var pos := screen_pos
 
 	var target_is_offscreen := (
 		screen_pos.x < 0.0

@@ -6,9 +6,9 @@
 [sub_resource type="ShaderMaterial" id="ShaderMaterial_ocean"]
 render_priority = 0
 shader = ExtResource("2_water_shader")
-shader_parameter/ocean_color = Color(0.012, 0.165, 0.345, 1)
-shader_parameter/mid_color = Color(0.020, 0.375, 0.515, 1)
-shader_parameter/crest_color = Color(0.055, 0.875, 0.775, 1)
+shader_parameter/ocean_color = Color(0.020, 0.400, 0.478, 1)
+shader_parameter/mid_color = Color(0.031, 0.659, 0.678, 1)
+shader_parameter/crest_color = Color(0.157, 0.949, 0.847, 1)
 shader_parameter/foam_color = Color(0.920, 0.980, 1.000, 1)
 shader_parameter/foam_shadow = Color(0.320, 0.610, 0.785, 1)
 shader_parameter/sky_rose_color = Color(0.760, 0.380, 0.550, 1)

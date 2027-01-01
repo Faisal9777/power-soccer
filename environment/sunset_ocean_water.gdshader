@@ -3,9 +3,9 @@ shader_type spatial;
 render_mode unshaded, cull_back, fog_disabled;
 
 // --- Anime sunset ocean palette ---
-uniform vec4 ocean_color     : source_color = vec4(0.012, 0.165, 0.345, 1.0); // deep sapphire-cobalt trough
-uniform vec4 mid_color       : source_color = vec4(0.020, 0.375, 0.515, 1.0); // rich marine cerulean-teal
-uniform vec4 crest_color     : source_color = vec4(0.055, 0.875, 0.775, 1.0); // jewel-like translucent turquoise
+uniform vec4 ocean_color     : source_color = vec4(0.020, 0.400, 0.478, 1.0); // rich deep turquoise trough
+uniform vec4 mid_color       : source_color = vec4(0.031, 0.659, 0.678, 1.0); // vivid luminous turquoise slope
+uniform vec4 crest_color     : source_color = vec4(0.157, 0.949, 0.847, 1.0); // bright jewel aqua-turquoise crest
 uniform vec4 foam_color      : source_color = vec4(0.920, 0.980, 1.000, 1.0); // crisp painted white foam
 uniform vec4 foam_shadow     : source_color = vec4(0.320, 0.610, 0.785, 1.0); // cool marine-aqua foam shade
 uniform vec4 sky_rose_color  : source_color = vec4(0.760, 0.380, 0.550, 1.0); // subtle sunset rose reflection
@@ -67,19 +67,27 @@ vec4 sample_vertex_swells(vec2 p, float t) {
 	float s = wave_scale;
 	float h = wave_height;
 	vec4 w = vec4(0.0);
-	w += gerstner(p, vec2( 0.24, -0.97), s * 1.00, h * 0.44, 0.50, 1.25, t);
-	w += gerstner(p, vec2(-0.56, -0.83), s * 1.48, h * 0.26, 0.45, 1.50, t + 1.7);
+	w += gerstner(p, vec2( 0.42, -0.91), s * 1.00, h * 0.36, 0.48, 1.18, t);
+	w += gerstner(p, vec2(-0.78, -0.62), s * 1.62, h * 0.24, 0.44, 1.46, t + 2.3);
 	return w;
 }
 
-// Full 5 directional Gerstner swells evaluated per-pixel in fragment() for crisp, seam-free ridges.
+// Organic domain warp so waves curve and vary instead of lining up in straight parallel rows.
+vec2 warp_wave_pos(highp vec2 p, float t) {
+	float n1 = vnoise(p * 0.018 + vec2(t * 0.05, -t * 0.04)) - 0.5;
+	float n2 = vnoise(p * 0.023 + vec2(17.3 - t * 0.04, 9.1 + t * 0.05)) - 0.5;
+	float n3 = vnoise(p * 0.047 + vec2(-6.2 + t * 0.07, 13.7)) - 0.5;
+	return p + vec2(n1 * 28.0 + n3 * 10.0, n2 * 26.0 - n3 * 9.0);
+}
+
+// Full 5 directional Gerstner swells evaluated per-pixel with varied angles & irrational ratios.
 vec4 sample_gerstner_field(vec2 p, float t) {
 	float s = wave_scale;
 	float h = wave_height;
 	vec4 w = sample_vertex_swells(p, t);
-	w += gerstner(p, vec2( 0.68, -0.73), s * 2.15, h * 0.16, 0.48, 1.80, t + 3.4);
-	w += gerstner(p, vec2(-0.18, -0.98), s * 3.10, h * 0.09, 0.42, 2.15, t + 5.1);
-	w += gerstner(p, vec2( 0.86, -0.51), s * 4.25, h * 0.05, 0.38, 2.45, t + 2.3);
+	w += gerstner(p, vec2( 0.89,  0.45), s * 2.37, h * 0.17, 0.46, 1.73, t + 4.1);
+	w += gerstner(p, vec2(-0.31,  0.95), s * 3.49, h * 0.11, 0.42, 2.08, t + 6.7);
+	w += gerstner(p, vec2( 0.96, -0.28), s * 4.91, h * 0.06, 0.38, 2.41, t + 1.9);
 	return w;
 }
 
@@ -130,19 +138,22 @@ void fragment() {
 	float detail_fade = 1.0 - smoothstep(85.0, 500.0, cam_dist);
 	float mid_fade = 1.0 - smoothstep(210.0, 760.0, cam_dist);
 
+	// Domain-warped coordinates break up repeating parallel wave rows & polka-dot crests.
+	vec2 wp = warp_wave_pos(p, t);
+
 	// Per-pixel wave height & crest mask (zero polygon seam artifacts!).
-	vec4 gf = sample_gerstner_field(p, t) * mid_fade;
+	vec4 gf = sample_gerstner_field(wp, t) * mid_fade;
 	float wave_norm_h = clamp((gf.y / max(wave_height, 0.05)) * 0.56 + 0.50, 0.0, 1.0);
 	float frag_crest = clamp(gf.w / max(wave_height * 0.58, 0.05), 0.0, 1.0);
 
 	// --- Analytical swell + sculpted ridged wavelet normal ---
 	float eps = mix(0.40, 1.85, smoothstep(30.0, 420.0, cam_dist));
-	float h_x = sample_gerstner_field(p + vec2(eps, 0.0), t).y * mid_fade;
-	float h_z = sample_gerstner_field(p + vec2(0.0, eps), t).y * mid_fade;
+	float h_x = sample_gerstner_field(wp + vec2(eps, 0.0), t).y * mid_fade;
+	float h_z = sample_gerstner_field(wp + vec2(0.0, eps), t).y * mid_fade;
 
-	float d_c = detail_wave_h(p, t);
-	float d_x = detail_wave_h(p + vec2(eps * 0.42, 0.0), t);
-	float d_z = detail_wave_h(p + vec2(0.0, eps * 0.42), t);
+	float d_c = detail_wave_h(wp, t);
+	float d_x = detail_wave_h(wp + vec2(eps * 0.42, 0.0), t);
+	float d_z = detail_wave_h(wp + vec2(0.0, eps * 0.42), t);
 	float detail_amp = 1.25 * detail_fade + 0.22 * mid_fade;
 
 	vec3 N = normalize(vec3(
@@ -157,43 +168,45 @@ void fragment() {
 
 	// Break up smooth bands with directional ripple facets so every wave slope reads painterly!
 	float body_h = clamp(wave_norm_h * 0.68 + d_c * 0.32 * detail_fade, 0.0, 1.0);
-	vec3 col = mix(ocean_color.rgb, mid_color.rgb, smoothstep(0.28, 0.72, body_h));
+	vec3 col = mix(ocean_color.rgb, mid_color.rgb, smoothstep(0.10, 0.54, body_h));
 
-	// Darken deep valleys slightly using slope/height so waves read crisp and three-dimensional.
-	float trough_shade = (1.0 - smoothstep(0.18, 0.52, body_h)) * 0.35;
-	col = mix(col, ocean_color.rgb * 0.58, trough_shade);
+	// Darken deep valleys very gently so waves stay sculptural while remaining lush turquoise.
+	float trough_shade = (1.0 - smoothstep(0.14, 0.44, body_h)) * 0.15;
+	col = mix(col, ocean_color.rgb * 0.80, trough_shade);
 
-	// Jewel-like backlit turquoise subsurface glow strictly inside the upper curling crest!
+	// Jewel-like backlit turquoise subsurface glow sweeping generously through wave crests!
 	float sun_dot_view = max(dot(view_dir, L), 0.0);
 	float sun_backlit = pow(sun_dot_view, 1.4) * 0.55 + 0.45;
-	float curl_shape = frag_crest * 0.78 + smoothstep(0.58, 0.94, body_h) * 0.52 + steepness * 0.34;
-	float sss = smoothstep(0.56, 1.02, curl_shape + (d_c - 0.5) * 0.24) * sun_backlit * sss_strength;
-	sss = clamp(sss * (0.40 + 0.60 * mid_fade), 0.0, 1.0);
+	float curl_shape = frag_crest * 0.78 + smoothstep(0.46, 0.88, body_h) * 0.56 + steepness * 0.36;
+	float sss = smoothstep(0.38, 0.86, curl_shape + (d_c - 0.5) * 0.26) * sun_backlit * sss_strength;
+	sss = clamp(sss * (0.50 + 0.50 * mid_fade), 0.0, 1.0);
 	col = mix(col, crest_color.rgb, sss * 0.88);
-	// Bright emerald-aqua core glow inside the very peak curl.
-	float sss_lip = smoothstep(0.84, 1.16, curl_shape) * sun_backlit * mid_fade;
-	col += crest_color.rgb * sss_lip * 0.34;
+	// Bright emerald-aqua core glow inside the curling lip.
+	float sss_lip = smoothstep(0.70, 1.06, curl_shape) * sun_backlit * mid_fade;
+	col += crest_color.rgb * sss_lip * 0.30;
 
-	// --- Cool blue-violet & subtle sunset rose sky reflections (NO muddy brown wash!) ---
+	// --- Cool turquoise-aqua & subtle sunset rose sky reflections (NO muddy brown wash!) ---
 	vec3 R_norm = normalize(reflect(-V, N));
 	float sky_h = clamp(R_norm.y, 0.0, 1.0);
 	float r_sun = max(dot(R_norm, L), 0.0);
-	// Keep reflections mostly cool indigo-cobalt off the sun path, warming to rose/amber only near the sun!
-	vec3 cool_refl = mix(vec3(0.08, 0.26, 0.56), vec3(0.18, 0.30, 0.64), sky_h);
+	// Keep reflections bright aqua-turquoise off the sun path, warming to rose/amber only near the sun!
+	vec3 cool_refl = mix(vec3(0.05, 0.56, 0.66), vec3(0.12, 0.62, 0.72), sky_h);
 	vec3 warm_refl = mix(horizon_color.rgb, sky_rose_color.rgb, smoothstep(0.04, 0.34, sky_h));
 	float warm_zone = smoothstep(0.18, 0.88, pow(r_sun, 1.4));
 	vec3 refl_col = mix(cool_refl, warm_refl, warm_zone * 0.78);
 	float refl_amt = fresnel * mix(0.24, 0.40, warm_zone) * mix(1.0, 0.25, sss) * (0.45 + 0.55 * mid_fade);
 	col = mix(col, refl_col, clamp(refl_amt, 0.0, 0.42));
 
-	// --- Crisp thin painted white breaking foam lips & trailing organic lace ---
-	float lace_a = vnoise(p * vec2(0.22, 0.34) + vec2(t * 0.28, -t * 0.45));
-	float lace_b = vnoise(p * vec2(0.65, 1.05) + vec2(-t * 0.42, t * 0.68));
-	float lace_c = vnoise(p * vec2(1.45, 2.10) + vec2(t * 0.60, t * 0.35));
+	// --- Crisp thin painted white breaking foam lips & irregular organic lace ---
+	float foam_patch = vnoise(p * 0.032 + vec2(-t * 0.08, t * 0.06));
+	float lace_a = vnoise(wp * vec2(0.22, 0.34) + vec2(t * 0.28, -t * 0.45));
+	float lace_b = vnoise(wp * vec2(0.65, 1.05) + vec2(-t * 0.42, t * 0.68));
+	float lace_c = vnoise(wp * vec2(1.45, 2.10) + vec2(t * 0.60, t * 0.35));
 	float lace = lace_a * 0.46 + lace_b * 0.34 + lace_c * 0.20;
 
-	// Sharp foam only along peak curling crests + delicate lacy trailing streaks behind them.
-	float foam_driver = frag_crest * 0.82 + smoothstep(0.70, 0.98, wave_norm_h) * 0.46 + steepness * 0.26;
+	// Randomize foam patch placement so whitecaps never line up in a repeating grid.
+	float foam_driver = (frag_crest * 0.78 + smoothstep(0.68, 0.98, wave_norm_h) * 0.44 + steepness * 0.26)
+		* smoothstep(0.22, 0.78, foam_patch + 0.18);
 	float f_thresh = 1.24 - foam_amount * 0.24;
 	float foam_cap = smoothstep(f_thresh, f_thresh + 0.09, foam_driver + (lace - 0.50) * 0.38);
 	float foam_web = smoothstep(f_thresh - 0.14, f_thresh - 0.03, foam_driver + lace_a * 0.18)

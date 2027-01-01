@@ -106,6 +106,7 @@ func _ready() -> void:
 	Network.connection_failed.connect(_on_connection_failed)
 	Network.server_disconnected.connect(_on_server_disconnected)
 	StateHandler.register_state(self)
+	Billing.paywall_requested.connect(_show_paywall)
 
 func _get_arg_value2(flag: String, args: Array) -> String:
 	var prefix := flag + "="
@@ -194,51 +195,105 @@ func _start_game() -> void:
 		get_tree().change_scene_to_file(game_scene_path)
 
 func _open_multiplayer_screen() -> void:
+	var vbox := btn_find.get_parent()
+	if not popup.visibility_changed.is_connected(_on_popup_visibility_changed):
+		popup.visibility_changed.connect(_on_popup_visibility_changed)
+		Billing.entitlement_changed.connect(_on_entitlement_changed)
+
+	if not vbox.has_node("SubLabel"):
+		var label := Label.new()
+		label.name = "SubLabel"
+		label.text = "Creating a cloud server needs a subscription."
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.add_theme_font_size_override("font_size", 18)
+		vbox.add_child(label)
+		vbox.move_child(label, btn_create.get_index() + 1)
+
+		var sub := Button.new()
+		sub.name = "SubButton"
+		sub.text = "Subscribe"
+		sub.add_theme_font_size_override("font_size", 22)
+		sub.pressed.connect(_show_paywall)
+		vbox.add_child(sub)
+		vbox.move_child(sub, label.get_index() + 1)
+
 	if AuthManager.is_guest():
-		btn_find.disabled = false
-		btn_find.text = "Find Server"
-		btn_create.disabled = true
-		btn_create.text = "Create Cloud Server 🔒"
-		
-		var vbox = btn_find.get_parent()
-		var warning_label = vbox.get_node_or_null("GuestWarningLabel")
-		if warning_label == null:
-			warning_label = Label.new()
-			warning_label.name = "GuestWarningLabel"
-			warning_label.text = "Cloud multiplayer requires Google Sign-In."
-			warning_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			warning_label.add_theme_color_override("font_color", Color(0.8, 0.4, 0.4))
-			vbox.add_child(warning_label)
-			
-			var upgrade_btn = Button.new()
-			upgrade_btn.name = "GuestUpgradeBtn"
-			upgrade_btn.text = "Sign in with Google"
-			upgrade_btn.pressed.connect(func():
+		if not vbox.has_node("GuestWarningLabel"):
+			var warning := Label.new()
+			warning.name = "GuestWarningLabel"
+			warning.text = "Cloud multiplayer requires Google Sign-In."
+			warning.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			warning.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			warning.add_theme_font_size_override("font_size", 18)
+			warning.add_theme_color_override("font_color", Color(0.8, 0.4, 0.4))
+			vbox.add_child(warning)
+
+			var upgrade := Button.new()
+			upgrade.name = "GuestUpgradeBtn"
+			upgrade.text = "Sign in with Google"
+			upgrade.pressed.connect(func():
 				popup.hide()
 				_setup_login_flow()
 			)
-			vbox.add_child(upgrade_btn)
+			vbox.add_child(upgrade)
 	else:
-		btn_find.disabled = false
-		btn_find.text = "Find Server"
-		btn_create.disabled = false
-		btn_create.text = "Create Server"
-		var vbox = btn_find.get_parent()
-		var warning_label = vbox.get_node_or_null("GuestWarningLabel")
-		if warning_label: warning_label.queue_free()
-		var upgrade_btn = vbox.get_node_or_null("GuestUpgradeBtn")
-		if upgrade_btn: upgrade_btn.queue_free()
+		for n in ["GuestWarningLabel", "GuestUpgradeBtn"]:
+			var node := vbox.get_node_or_null(n)
+			if node:
+				node.queue_free()
 
-	#popup.popup_centered(Vector2i(460, 300))
+	_refresh_create_button()
 	popup.show()
 	await get_tree().process_frame
 	btn_find.grab_focus()
 
-# ---------------- Multiplayer ----------------
-func _on_find_server() -> void:
-	_set_connect_ui_enabled(true)
-	get_tree().change_scene_to_file(C.SERVER_LIST)
+	if not AuthManager.is_guest():
+		await Billing.refresh_status(false)
+		_refresh_create_button()
+
+func _on_popup_visibility_changed() -> void:
+	vb.visible = not popup.visible # stops the main menu showing through
+
+func _on_entitlement_changed(_value: bool) -> void:
+	_refresh_create_button()
+
+func _refresh_create_button() -> void:
+	var guest: bool = AuthManager.is_guest()
+	var locked: bool = guest or not Billing.entitled
+	btn_create.disabled = locked
+	btn_create.text = "Create Server 🔒" if locked else "Create Server"
+	for n in ["SubLabel", "SubButton"]:
+		var node := btn_find.get_parent().get_node_or_null(n) as CanvasItem
+		if node:
+			node.visible = locked and not guest
+
+func _set_connect_ui_enabled(v: bool) -> void:
+	btn_create.disabled = not v or AuthManager.is_guest() or not Billing.entitled
+
+func _on_create_cloud_server() -> void:
+	if Billing.entitled:
+		_open_create_server_popup(false)
+
+func _show_paywall() -> void:
+	var dlg := ConfirmationDialog.new()
+	dlg.title = "Subscription required"
+	dlg.dialog_text = "Creating a cloud server needs an active Power Soccer subscription.\nThe price and billing period are shown at checkout. You can cancel anytime in Google Play."
+	dlg.ok_button_text = "Subscribe"
+	dlg.cancel_button_text = "Not now"
+	dlg.dialog_autowrap = true
+	var small := Theme.new()
+	small.default_font_size = 20
+	dlg.theme = small
+	dlg.add_theme_font_size_override("title_font_size", 20)
+	add_child(dlg)
+	dlg.confirmed.connect(func():
+		dlg.queue_free()
+		await Billing.subscribe()
+		await Billing.refresh_status(false)
+	)
+	dlg.canceled.connect(dlg.queue_free)
+	dlg.popup_centered(Vector2i(mini(560, int(get_viewport_rect().size.x) - 40), 220))
 
 func _open_create_server_popup(is_lan: bool) -> void:
 	popup.hide()
@@ -379,43 +434,6 @@ func _on_create_cloud_server_with_data(name: String, is_public: bool) -> void:
 
 func _on_create_server() -> void:
 	_open_create_server_popup(true)
-func _on_create_cloud_server() -> void:
-	_open_create_server_popup(false)
-	#if not Billing.entitled:
-		#await Billing.refresh_status(false) # catches a subscription bought on another device
-	#if Billing.entitled:
-		#_open_create_server_popup(false)
-	#else:
-		#_show_paywall()
-
-#func _show_paywall() -> void:
-	#var dlg := ConfirmationDialog.new()
-	#dlg.title = "Subscription required"
-	#dlg.dialog_text = "Creating a cloud server needs an active Power Soccer subscription.\nThe price and billing period are shown at checkout. You can cancel anytime in Google Play."
-	#dlg.ok_button_text = "Subscribe"
-	#dlg.cancel_button_text = "Not now"
-	#add_child(dlg)
-	#dlg.confirmed.connect(func():
-		#dlg.queue_free()
-		#var ok: bool = await Billing.subscribe()
-		#if ok:
-			#_open_create_server_popup(false)
-	#)
-	#dlg.canceled.connect(dlg.queue_free)
-	#dlg.popup_centered()
-##func _on_connect_to_ip() -> void:
-##
-	##GameState.is_host = false
-	##GameState.reset_lobby()
-	##GameState.player_name = Settings.player_name
-	##GameState.id = randi()
-	##GameState.roster[GameState.id] = {"name": GameState.player_name, "ready": false}
-##
-	##_set_status("Connecting to %s…" % ip)
-	##_set_connect_ui_enabled(false)
-##
-	### Use the typed IP here:
-	##Network.join(ip)
 
 func get_lan_ip() -> String:
 	for addr in IP.get_local_addresses():  # PackedStringArray of addresses
@@ -434,10 +452,6 @@ func _on_connection_failed() -> void:
 
 func _on_server_disconnected() -> void:
 	_set_status("Disconnected from server.")
-	_set_connect_ui_enabled(true)
-
-func _set_connect_ui_enabled(v: bool) -> void:
-	btn_create.disabled = not v
 
 func _set_status(t: String) -> void:
 	if status_label:
@@ -957,3 +971,8 @@ func _setup_profile_ui() -> void:
 	add_child(_profile_ui)
 
 	_profile_ui.setup()
+
+# ---------------- Multiplayer ----------------
+func _on_find_server() -> void:
+	_set_connect_ui_enabled(true)
+	get_tree().change_scene_to_file(C.SERVER_LIST)

@@ -441,12 +441,6 @@ func handle_movement(inp, delta, apply_prediction_gravity: bool = false) -> void
 			and has_movement \
 			and _stamina > stamina_min_to_sprint
 
-		if not tackle_active and is_on_floor():
-			_stamina = minf(
-				stamina_max,
-				_stamina + stamina_regen_rate * delta
-			)
-
 	if _cooldowns["move"] == 0.0:
 		# Use the camera/input yaw for camera-relative movement.
 		# Fall back to player rotation for bots/legacy input.
@@ -1026,7 +1020,7 @@ func _move_server(input_dir: Vector3, delta: float, is_sprinting : bool, move_ma
 	# Base speed is picked ONLY from sprint toggle.
 	# Joystick magnitude just scales it down (analog walk).
 	# Stamina drain is updated once per simulation step; movement only checks it.
-	var base_speed := sprint_speed if is_sprinting and _can_perform("sprint", 0.0, false) else walk_speed
+	var base_speed := sprint_speed if is_sprinting and _can_perform("sprint", stamina_min_to_sprint, false) else walk_speed
 	var target_speed := base_speed * mag
 	
 # ✅ LATCH slow only on ground (NOT grapple)

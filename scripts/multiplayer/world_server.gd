@@ -70,6 +70,7 @@ func start_init(players: Dictionary,
 		_client_game = NodeUtils.create_game_client(self, GameClient, "GameClient", ingame, score_board, controllers)
 	print("world server: sending init data to client, roster has user id: ", roster.get("user_id", null) !=null)
 	StateHandler.send_data({"message" : NetCodes.state_message.CHANGE_STATE,"value" : {"state" : NetCodes.States.WORLD,"state_data" : roster}})
+	_try_begin_match.call_deferred()
 
 func handle_data(val) -> StateResponse:
 	var msg = val.get("message")
@@ -128,19 +129,29 @@ func process_input_by_id(peer_id: int, msg, cmd : Dictionary) -> void:
 
 
 func process_input_dictionary(msg: int, value : Dictionary) -> void:
-	#print("the msg recieved in receive_network_input_dictionary is: ", msg)
 	if msg == NetCodes.Msg.INIT_DONE:
 		if _game and _game.is_in_game():
 			var snap = _game.get_game_snapshot()
 			StateHandler.send_data_id(value["id"], {"message":NetCodes.Msg.GAME_BEGIN, "value":snap})
 		else:
 			_peers_ready += 1
-			#print("_peers_ready: ", _peers_ready)
-			if _peers_ready == GameState.roster.size():
-				_peers_ready = 0
-				_game.game_reset.connect(_on_game_reset)
-				_game.start_game(get_parent())
-				LoadingUI.hide_loading()
+			_try_begin_match()
+
+func _try_begin_match() -> void:
+	if _peers_ready != _human_count():
+		return
+	_peers_ready = 0
+	_game.game_reset.connect(_on_game_reset)
+	_game.start_game(get_parent())
+	LoadingUI.hide_loading()
+
+# Bots never send INIT_DONE / GAME_READY, so only wait for humans
+func _human_count() -> int:
+	var n := 0
+	for rec in GameState.roster.values():
+		if not rec.get("is_bot", false):
+			n += 1
+	return n
 
 
 func get_node_track() -> Node3D:
@@ -254,7 +265,7 @@ func _client_discrete_input_logs(from_id: int, d: Dictionary) -> void:
 
 func _handle_ready_event(value) -> void:
 	_peers_ready += 1
-	if _peers_ready == GameState.roster.size():
+	if _peers_ready == _human_count():
 		_game.start_countdown_server()
 		if broadcast_id == -1:
 			broadcast_id = TaskScheduler.schedule(60, _broadcast_snapshots)
@@ -288,6 +299,7 @@ func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node,
 			if world:
 				input_buffer.world_node = world
 			p_controller = LocalController.new(node, peer_id, name, team, cam, ball, joystick, input_buffer)
+			p_controller.can_process = true
 			controllers.append(p_controller)
 		else:
 			

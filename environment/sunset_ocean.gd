@@ -23,9 +23,9 @@ extends Node3D
 @export_range(0.1, 2.0, 0.01) var tonemap_exposure := 1.0
 
 @export_group("Ocean")
-@export var ocean_color: Color = Color("032a58")           # deep sapphire-cobalt trough
-@export var ocean_mid_color: Color = Color("056083")       # rich marine cerulean-teal slope
-@export var crest_color: Color = Color("0edfc6")           # jewel-like translucent turquoise crest
+@export var ocean_color: Color = Color("05667a")           # rich deep turquoise trough
+@export var ocean_mid_color: Color = Color("08a8ad")       # vivid luminous turquoise slope
+@export var crest_color: Color = Color("28f2d8")           # bright jewel aqua-turquoise crest
 @export var ocean_foam_color: Color = Color("ebfbff")      # crisp painted white foam
 @export var ocean_foam_shadow: Color = Color("529cc8")     # cool marine-aqua foam shade
 @export var ocean_sky_rose: Color = Color("c2618c")        # subtle sunset rose reflection

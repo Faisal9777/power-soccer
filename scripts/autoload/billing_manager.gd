@@ -56,6 +56,8 @@ func refresh_status(recover := true) -> void:
 		_client.query_purchases(BillingClient.ProductType.SUBS)
 
 func subscribe() -> bool:
+	if OS.is_debug_build():
+		return await _debug_subscribe()
 	if _buying:
 		return false
 	if _client == null or not _ready_to_buy or not _details_loaded:
@@ -75,6 +77,17 @@ func subscribe() -> bool:
 		return false
 	var ok: bool = await purchase_finished
 	return ok
+
+# TEMP: fake purchase for testing. Delete before testing real billing.
+func _debug_subscribe() -> bool:
+	var token := "test_active_%d" % AuthManager.player_id
+	var r := await _api("POST", "/api/billing/verify", {"purchase_token": token})
+	print("[Billing] test verify: ", r.code, " ", r.data)
+	if r.code == 200 and r.data.get("entitled", false):
+		_set_entitled(true, int(r.data.get("expiry_ms", 0)))
+		return true
+	_alert("Not unlocked (HTTP %d)." % r.code)
+	return false
 
 func _on_purchase_updated(result: Dictionary) -> void:
 	_buying = false

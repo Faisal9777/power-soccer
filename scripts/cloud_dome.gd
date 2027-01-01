@@ -136,7 +136,7 @@ void fragment() {
 
 	// Strongly push the shaded flank & base into rich indigo-blue while lighting the sun-facing flank hot coral-gold!
 	float lit = mix(base_lit, cluster_sun, 0.44);
-	lit *= mix(0.62, 1.18, crease);
+	lit *= mix(0.88, 1.08, crease);
 	lit += (cluster_h - 0.36) * 0.16;
 	lit += (outer_open - 0.45) * 0.16 * cluster_sun;
 	lit += brush_off;
@@ -160,7 +160,7 @@ void fragment() {
 	col = mix(col, lit_color.rgb, b4);
 
 	// Extra cool indigo richness inside deep cauliflower creases away from the sun flank.
-	float cool_pocket = (1.0 - b1) * (1.0 - crease) * 0.42;
+	float cool_pocket = (1.0 - b1) * (1.0 - crease) * 0.12;
 	col = mix(col, deep_shadow_color.rgb * 0.72, cool_pocket);
 
 	// Blazing golden-yellow anime rim-light wrapping around sunward lobes and tower flanks.
@@ -677,7 +677,7 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 	var lrng := RandomNumberGenerator.new()
 	lrng.seed = variant_seed
 
-	var primary_count := 16
+	var primary_count := 8
 	var primary_dirs: Array[Vector3] = []
 	var primary_rads: Array[float] = []
 	var primary_amps: Array[float] = []
@@ -688,10 +688,10 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 		var theta := golden_angle * float(i) + lrng.randf_range(-0.28, 0.28)
 		var d := Vector3(cos(theta) * ring_r, y + lrng.randf_range(-0.18, 0.18), sin(theta) * ring_r).normalized()
 		primary_dirs.append(d)
-		primary_rads.append(lrng.randf_range(0.54, 0.78))
-		primary_amps.append(lrng.randf_range(0.30, 0.46))
+		primary_rads.append(lrng.randf_range(0.70, 0.95))
+		primary_amps.append(lrng.randf_range(0.22, 0.34))
 
-	var secondary_count := 14
+	var secondary_count := 3
 	var secondary_dirs: Array[Vector3] = []
 	var secondary_rads: Array[float] = []
 	var secondary_amps: Array[float] = []
@@ -701,8 +701,8 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 		var theta := golden_angle * float(i + 7) + lrng.randf_range(-0.4, 0.4)
 		var d := Vector3(cos(theta) * ring_r, y + lrng.randf_range(-0.2, 0.2), sin(theta) * ring_r).normalized()
 		secondary_dirs.append(d)
-		secondary_rads.append(lrng.randf_range(0.30, 0.44))
-		secondary_amps.append(lrng.randf_range(0.12, 0.20))
+		secondary_rads.append(lrng.randf_range(0.42, 0.56))
+		secondary_amps.append(lrng.randf_range(0.05, 0.09))
 
 	var unit_dirs: Array[Vector3] = []
 	var key_to_idx: Dictionary = {}
@@ -830,11 +830,11 @@ func _build_puff_mesh(subdiv: int, variant_seed: int) -> ArrayMesh:
 	colors.resize(vcount)
 	var r_span := maxf(max_r - min_r, 0.001)
 	for i in vcount:
-		normals[i] = normals[i].normalized()
+		normals[i] = normals[i].normalized().lerp(unit_dirs[i], 0.35).normalized()
 		var h_norm := clampf((radii[i] - min_r) / r_span, 0.0, 1.0)
 		var avg_r := nbr_sum[i] / maxf(float(nbr_cnt[i]), 1.0)
-		var convexity := clampf((radii[i] - avg_r) * 40.0 + 0.50, 0.0, 1.0)
-		var crease_ao := clampf(lerpf(h_norm, convexity, 0.60), 0.0, 1.0)
+		var convexity := clampf((radii[i] - avg_r) * 14.0 + 0.50, 0.0, 1.0)
+		var crease_ao := clampf(lerpf(h_norm, convexity, 0.28), 0.0, 1.0)
 		colors[i] = Color(crease_ao, h_norm, 0.0, 1.0)
 
 	var arrays: Array = []

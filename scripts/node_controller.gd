@@ -36,6 +36,11 @@ func process_input(delta):
 func reset() -> void:
 	input_buffer.reset()
 
+func freeze(toggle) -> void:
+	super.freeze(toggle)
+	if player and player.is_in_group("bots"):
+		player.freeze(toggle)
+
 func _init(p_player, pid, p_name, p_team, ball, i_buffer : InputBuffer):
 	input_buffer = i_buffer
 	w_ball = ball
