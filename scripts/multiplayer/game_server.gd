@@ -209,7 +209,7 @@ func _physics_process_server(delta: float) -> void:
 	if state.time_left_ms == 0:
 		_process_game_end()
 
-	if state.is_paused and state.countdown_ms == 0:
+	if state.is_paused and state.countdown_ms <= 0:
 		_start_game()
 
 	# Match timer
@@ -225,7 +225,7 @@ func _physics_process_server(delta: float) -> void:
 	if not _countdown_done:
 		var now := Time.get_ticks_msec()
 		var remaining := _cd_ms - now
-		state.countdown_ms = int(ceil(remaining / 1000.0))
+		state.countdown_ms = maxi(-1, int(ceil(remaining / 1000.0)))
 		if state.countdown_ms <= -1:
 			state.countdown_ms = -1
 			_countdown_done = true
@@ -280,6 +280,8 @@ func _position_players2() -> void:
 
 		controller.face_at(ball.global_transform.origin)
 		controller.freeze(true)
+		if controller.player != null and controller.player.has_method("reset_motion_state"):
+			controller.player.reset_motion_state()
 		game_data[controller.id]["face_at"] = ball.global_transform.origin
 		game_data[controller.id]["freeze"] = true
 	

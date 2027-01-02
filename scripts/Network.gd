@@ -27,17 +27,23 @@ const C = preload("res://scripts/shared/scene.gd")
 func disconnect_peer(id) -> void:
 	multiplayer.multiplayer_peer.disconnect_peer(id)
 
+const ENET_MAX_CHANNELS := 8
+const ENET_PING_INTERVAL_MS := 250
+
 func host(info: Dictionary) -> void:
 	if multiplayer.multiplayer_peer is ENetMultiplayerPeer and multiplayer.is_server():
 		server_started.emit()
 		return
 	var port := info.get("port", 0) as int
 	var enet := ENetMultiplayerPeer.new()
-	var err := enet.create_server(port, 16)
+	var err := enet.create_server(port, 16, ENET_MAX_CHANNELS)
 
 	if err != OK:
 		push_error("Host failed: %s" % err)
 		return
+
+	if enet.get_host() != null:
+		enet.get_host().compress(ENetConnection.COMPRESS_RANGE_CODER)
 
 	multiplayer.multiplayer_peer = enet
 
@@ -65,13 +71,17 @@ func join(ip: String, port: int) -> void:
 	var enet := ENetMultiplayerPeer.new()
 	print("creating client enet with the port: ", port)
 	print("with the ip: ", ip)
-	var err := enet.create_client(ip, port)
+	var err := enet.create_client(ip, port, ENET_MAX_CHANNELS)
 	if err != OK:
 		push_error("Join failed: %s" % err)
 		return
 
+	if enet.get_host() != null:
+		enet.get_host().compress(ENetConnection.COMPRESS_RANGE_CODER)
+
 	multiplayer.multiplayer_peer = enet
-	multiplayer.connected_to_server.connect(_on_connection_successful)
+	if not multiplayer.connected_to_server.is_connected(_on_connection_successful):
+		multiplayer.connected_to_server.connect(_on_connection_successful)
 	if !_signals_hooked_client:
 		multiplayer.connection_failed.connect(_on_connection_failed)
 		multiplayer.server_disconnected.connect(_on_server_disconnected)
@@ -125,10 +135,18 @@ func _process(delta):
 # =========================
 # PEER EVENTS
 # =========================
+func _tune_enet_peer(peer_id: int) -> void:
+	var mp := multiplayer.multiplayer_peer
+	if mp is ENetMultiplayerPeer:
+		var pkt_peer: ENetPacketPeer = (mp as ENetMultiplayerPeer).get_peer(peer_id)
+		if pkt_peer != null:
+			pkt_peer.ping_interval(ENET_PING_INTERVAL_MS)
+
 func _on_peer_connected(id: int) -> void:
 	print("a peer has connected with the id: ", id)
 	if not multiplayer.is_server():
 		return
+	_tune_enet_peer(id)
 	peer_joined.emit(id)
 
 
@@ -157,6 +175,7 @@ func _on_server_disconnected() -> void:
 
 func _on_connection_successful() -> void:
 	print("connection was successful")
+	_tune_enet_peer(1)
 	var sync = await SessionManager.create_network_sync()
 	joined_server.emit(sync)
 

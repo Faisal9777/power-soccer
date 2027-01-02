@@ -22,11 +22,13 @@ extends Control
 const C = preload("res://scripts/shared/scene.gd")
 const SCRIPT_PATHS = preload("res://scripts/shared/script_path.gd")
 const PROFILE_UI = preload("res://scripts/ui/ProfileUI.gd")
+const TUTORIAL_MENU := preload("res://scripts/tutorial/tutorial_menu.gd")
 var _gfx_ui: Control = null
 var _login_ui: Control = null
 var _login_status_label: Label = null
 var _login_btn: Button = null
 var _profile_ui: Control = null
+var _tutorial_ui: Control = null
 var _is_public : bool 
 
 const LOBBY_SCENE := "res://scenes/Lobby.tscn"
@@ -79,7 +81,11 @@ func _ready() -> void:
 
 		_show_popup("You have been %s from the lobby." % reason)
 	# Title buttons
-	btn_play.pressed.connect(_start_game)
+	btn_play.text = "Tutorial"
+	btn_play.pressed.connect(_open_tutorial)
+	if Engine.has_meta("open_tutorial_menu"):
+		Engine.remove_meta("open_tutorial_menu")
+		_open_tutorial.call_deferred()
 	btn_multi.pressed.connect(_open_multiplayer_screen)
 
 	# Settings button (auto-create if not in scene)
@@ -174,9 +180,14 @@ func _prompt_for_player_name() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _tutorial_ui and _tutorial_ui.visible:
+		if event.is_action_pressed("ui_cancel"):
+			_tutorial_ui.hide()
+		return
+
 	# Enter starts game only when popup AND gfx are closed
 	if event.is_action_pressed("ui_accept") and !popup.visible and !(_gfx_ui and _gfx_ui.visible):
-		_start_game()
+		_open_tutorial()
 
 	# Esc / Android Back: close gfx, else close popup, else quit
 	if event.is_action_pressed("ui_cancel"):
@@ -187,6 +198,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			popup.hide()
 			return
 		_show_quit_confirm_or_exit()
+
+func _open_tutorial() -> void:
+	if _tutorial_ui == null:
+		_tutorial_ui = TUTORIAL_MENU.new()
+		add_child(_tutorial_ui)
+	_tutorial_ui.open()
 
 func _start_game() -> void:
 	if has_node("Fade"):

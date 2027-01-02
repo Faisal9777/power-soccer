@@ -328,6 +328,8 @@ func verify_session_token(token: String) -> void:
 	_on_verify_response(response[0], response[1], response[2], response[3])
 
 func _on_verify_response(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
+	if auth_mode == AuthMode.GUEST:
+		return # late reply about an old Google session; they chose Guest since
 	if response_code == 200:
 		var response_text = body.get_string_from_utf8()
 		var json = JSON.new()

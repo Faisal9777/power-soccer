@@ -40,6 +40,11 @@ func physics_tick(delta: float) -> void:
 	player._local_physics_process(delta)
 	super.physics_tick(delta)
 
+func _apply_inputs(input, delta, is_prediction: bool = false, is_replay: bool = false) -> void:
+	# On a listen-server host, is_prediction=false (authoritative).
+	# On a remote client, PlayerController overrides and passes is_prediction=true.
+	super._apply_inputs(input, delta, is_prediction, is_replay)
+
 func process_tick(delta: float) -> void:
 	if can_process:
 		player._local_process(delta)
@@ -59,6 +64,32 @@ func _init(p_player, pid, p_name, team, c_cam, ball, joystick, i_buffer : InputB
 	# This covers both the host (listen-server) and regular clients.
 	if is_instance_valid(cam) and cam.has_method("_apply_fp_tp_self_visibility"):
 		cam._apply_fp_tp_self_visibility()
+
+func _generate_input() -> Dictionary:
+	var input := super._generate_input()
+	if _paused:
+		input["move_right"] = 0.0
+		input["move_left"] = 0.0
+		input["move_forward"] = 0.0
+		input["move_back"] = 0.0
+		input["mvx"] = 0.0
+		input["mvz"] = 0.0
+		input["move_magnitude"] = 0.0
+		input["sprint"] = false
+		input["rmb"] = false
+		input["dribble"] = false
+		input["shoot_down"] = false
+		input["shoot_up"] = false
+		input["jump_pressed"] = false
+		input["tackle_pressed"] = false
+		input["stop_ball"] = false
+		input["latch_toggle"] = false
+		input["assist_pass_pressed"] = false
+		input["ability_toggle"] = false
+		input["ability_action1"] = false
+		input["ability_action3"] = false
+		input["aim_position"] = null
+	return input
 
 func _get_player_movement(input) -> Dictionary:
 	if _paused:
@@ -96,13 +127,17 @@ func _generate_facing_direction_with_input(input) -> void:
 		)
 	else:
 		var look_delta = input.get("mouse_delta")
+		if look_delta == null:
+			look_delta = Vector2.ZERO
 		var facing = {"yaw" : look_yaw - look_delta.x * mouse_sens, 
 		"pitch" : look_pitch - look_delta.y * mouse_sens}
 		super._generate_facing_direction_with_input(facing)
 		look_pitch = clamp(look_pitch, min_pitch, max_pitch)
 	
 	input["cam_yaw"] = look_yaw
-	input["aim_position"] = player.get_aim_arrow_position() if player else null
+	input["yaw"] = look_yaw
+	input["pitch"] = look_pitch
+	input["aim_position"] = player.get_aim_arrow_position() if (player and player.aim_arrow != null and bool(input.get("shoot_up", false)) and bool(input.get("rmb", false))) else null
 	if player:
 		input["aim_az"] = player._aim_az
 		input["aim_el"] = player._aim_el

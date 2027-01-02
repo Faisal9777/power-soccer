@@ -26,7 +26,8 @@ enum Msg {
 	AUTH_REQUEST = 16,
 	AUTH_OK = 17,
 	AUTH_FAILED = 18,
-	GAME_READY = 19
+	GAME_READY = 19,
+	INGAME_STATE = 20
 }
 
 enum Lobby_action {

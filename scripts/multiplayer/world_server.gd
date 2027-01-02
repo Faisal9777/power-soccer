@@ -1,9 +1,10 @@
 # res://scripts/multiplayer/world_server.gd
 extends Node
-var GameServer := load("res://scripts/multiplayer/game_server.gd")
+const NetCodec := preload("res://scripts/multiplayer/net_codec.gd")
 
+var GameServer := load("res://scripts/multiplayer/game_server.gd")
 var _players: Dictionary[int, CharacterBody3D] = {}
-var _players_input: Dictionary = {} 
+var _players_input: Dictionary = {}
 var _input_accum: float = 0.0
 var _network_endpoint : Node
 var _peers_ready := 0
@@ -16,18 +17,28 @@ var p_controller : LocalController
 var controllers : Array = []
 var broadcast_id : int = -1
 var ball: Node
+var _ingame_state: Node = null
 var player_to_remove := []
-# Input pump
-const NET_INPUT_HZ: float = 30.0
+# Input/snapshot pumping
+const SNAPSHOT_DIVISOR: int = 1   # 1 = 60Hz snapshots, 2 = 30Hz snapshots
+const INGAME_SYNC_INTERVAL_SEC: float = 0.25
+const INIT_DONE_TIMEOUT_SEC: float = 8.0
+const READY_WAIT_TIMEOUT_SEC: float = 4.0
+var _server_tick: int = 0
+var _reset_gen: int = 0
+var _last_ingame_discrete_sig: Array = []
+var _ingame_sync_accum: float = 0.0
+var _net_sync: Node = null
+var _init_done_peers: Dictionary = {}
+var _ready_peers: Dictionary = {}
+var _waiting_for_init: bool = true
+var _waiting_for_game_ready: bool = false
+var _init_wait_elapsed: float = 0.0
+var _ready_wait_elapsed: float = 0.0
 var last_server_seq:= {}
 var _last_action_seq_by_peer: Dictionary = {}
 var can_process := false
 var _replication_manager : ReplicationManager
-
-const POS_RANGE := 150.0   # must comfortably cover your field's max extent from origin
-const VEL_RANGE := 30.0    # must cover your fastest possible speed (tackle burst included)
-const ANGLE_RANGE := PI    # yaw/pitch both fit within ±PI
-var _snap_buf := StreamPeerBuffer.new()  # reused every tick instead of allocated fresh
 
 
 func start_init(players: Dictionary,
@@ -46,6 +57,7 @@ func start_init(players: Dictionary,
 	var Joystick : Node = get_node("/root/World/CanvasLayer/UI/JoyStick")
 
 	ball = ball_scene
+	_ingame_state = ingame
 	GameState.is_paused = false   # <-- added: world_client.gd's init() does this, start_init() never did
 
 	_net_objects = net_objects
@@ -66,10 +78,14 @@ func start_init(players: Dictionary,
 	#_debug_data(roster, ingame, ball_scene, blue_spawns, red_spawns)
 	var data := {"roster" : roster, "ball_path" : ball_scene.get_path()}
 	if _is_also_player:
-		_peers_ready +=1
+		_init_done_peers[1] = true
 		_client_game = NodeUtils.create_game_client(self, GameClient, "GameClient", ingame, score_board, controllers)
 	print("world server: sending init data to client, roster has user id: ", roster.get("user_id", null) !=null)
-	StateHandler.send_data({"message" : NetCodes.state_message.CHANGE_STATE,"value" : {"state" : NetCodes.States.WORLD,"state_data" : roster}})
+	var change_msg := {"message" : NetCodes.state_message.CHANGE_STATE,"value" : {"state" : NetCodes.States.WORLD,"state_data" : roster}}
+	if _net_sync != null:
+		_net_sync.send_data_all_reliable({"message": NetCodes.message.STATE, "value": {"value": change_msg}})
+	else:
+		StateHandler.send_data(change_msg)
 	_try_begin_match.call_deferred()
 
 func handle_data(val) -> StateResponse:
@@ -83,8 +99,15 @@ func handle_data(val) -> StateResponse:
 	elif msg == NetCodes.Msg.GAME_READY:
 		_handle_ready_event(value)
 	elif msg == NetCodes.state_message.PLAYER_DISCONNECT:
-		var id = value.get("id")
-		player_to_remove.append(id)
+		var id = int(value.get("id", -1))
+		if id != -1 and not player_to_remove.has(id):
+			player_to_remove.append(id)
+		_init_done_peers.erase(id)
+		_ready_peers.erase(id)
+		if _waiting_for_init:
+			_try_begin_match()
+		elif _waiting_for_game_ready:
+			_check_all_game_ready()
 		return StateResponse.rejected()
 		
 	elif msg == NetCodes.state_message.PLAYER_CONNECT:
@@ -99,9 +122,15 @@ func handle_data(val) -> StateResponse:
 				player_to_remove.erase(old_id)
 				print("debug world server, player connecting found the player deleting the oold record and replacing with new id")
 				var idx = controllers.find_custom(func(c): return c.id == GameState.roster[id].get("player_id"))
-				var controller = controllers[idx]
-				controller.reset()
+				if idx != -1:
+					var controller = controllers[idx]
+					controller.id = id
+					if controller.player != null:
+						controller.player.owner_peer_id = id
+					GameState.roster[id]["player_id"] = id
+					controller.reset()
 				StateHandler.send_data_id_reliable(id, {"message": NetCodes.state_message.CHANGE_STATE, "value": {"state": NetCodes.States.WORLD, "state_data": GameState.roster}})
+				_send_ingame_state_reliable_to(id)
 				return StateResponse.success()
 		return StateResponse.rejected("the player is not in the game")
 	
@@ -129,54 +158,106 @@ func process_input_by_id(peer_id: int, msg, cmd : Dictionary) -> void:
 
 
 func process_input_dictionary(msg: int, value : Dictionary) -> void:
+	var sender_id := multiplayer.get_remote_sender_id()
+	var peer_id := sender_id if sender_id > 0 else int(value.get("id", -1))
 	if msg == NetCodes.Msg.INIT_DONE:
-		if _game and _game.is_in_game():
+		if _game and (_game.is_in_game() or not _waiting_for_init):
 			var snap = _game.get_game_snapshot()
-			StateHandler.send_data_id(value["id"], {"message":NetCodes.Msg.GAME_BEGIN, "value":snap})
+			snap["reset_gen"] = _reset_gen
+			if peer_id > 0:
+				_network_endpoint.rpc_id(peer_id, NetCodes.Rpc.INPUT_STREAM, NetCodes.Msg.GAME_BEGIN, snap)
+				_send_ingame_state_reliable_to(peer_id)
 		else:
-			_peers_ready += 1
+			if peer_id > 0:
+				_init_done_peers[peer_id] = true
 			_try_begin_match()
+	elif msg == NetCodes.Msg.GAME_READY:
+		_handle_ready_event({"id": peer_id})
 
-func _try_begin_match() -> void:
-	if _peers_ready != _human_count():
+func _try_begin_match(force: bool = false) -> void:
+	if not _waiting_for_init:
 		return
+	var needed := _human_count()
+	if not force and _init_done_peers.size() < needed:
+		return
+	if force and _init_done_peers.is_empty():
+		return
+	_waiting_for_init = false
+	_init_wait_elapsed = 0.0
 	_peers_ready = 0
-	_game.game_reset.connect(_on_game_reset)
+	if not _game.game_reset.is_connected(_on_game_reset):
+		_game.game_reset.connect(_on_game_reset)
 	_game.start_game(get_parent())
 	LoadingUI.hide_loading()
 
-# Bots never send INIT_DONE / GAME_READY, so only wait for humans
+# Bots never send INIT_DONE / GAME_READY, and disconnected peers shouldn't block startup.
 func _human_count() -> int:
 	var n := 0
-	for rec in GameState.roster.values():
-		if not rec.get("is_bot", false):
-			n += 1
-	return n
+	for k in GameState.roster.keys():
+		var rec: Dictionary = GameState.roster[k]
+		if bool(rec.get("is_bot", false)):
+			continue
+		if player_to_remove.has(int(k)):
+			continue
+		n += 1
+	return maxi(1, n)
 
 
 func get_node_track() -> Node3D:
 	return
 
 func _ready() -> void:
+	# Step human players AFTER bots so snapshots reflect the completed physics tick
+	process_physics_priority = 10
 	SessionManager.register_state(self)
 	_network_endpoint = get_parent()
 	if GameState.is_dedicated_server():
 		_is_also_player = false
+	_net_sync = SessionManager.get_network_sync()
+	if _net_sync != null:
+		_net_sync.register_server_handlers(_on_input_bin, _on_ping_bin)
 	Network.all_peers_left.connect(_on_all_peers_left)
 	Network.peer_left.connect(_on_peer_left)
-	#_network_endpoint.build_game_controller()
-	#_network_endpoint.build_game_updater(GameState.roster)
-	#print("about to tell the cclient to start game init")
-	#_network_endpoint.rpc("receive_network_input_dictionary", NetCodes.Msg.INIT_BEGIN, GameState.roster)
 
+func _on_input_bin(sender_id: int, payload: PackedByteArray) -> void:
+	var decoded := NetCodec.decode_input_batch(payload)
+	if decoded.is_empty():
+		return
+	var inputs: Array = decoded.get("inputs", [])
+	if inputs.is_empty():
+		return
+	process_input_by_id(sender_id, NetCodes.Msg.INPUTS, {"inputs": inputs})
+
+func _on_ping_bin(sender_id: int, payload: PackedByteArray) -> void:
+	var client_send_ms := NetCodec.decode_ping(payload)
+	if client_send_ms < 0:
+		return
+	if _net_sync != null:
+		var pong := NetCodec.encode_pong(client_send_ms, Time.get_ticks_msec(), _server_tick)
+		_net_sync.send_pong_bin(sender_id, pong)
 
 func _physics_process(delta: float) -> void:
-	if can_process:
-		_simulate_remote_players(delta)
+	# Safety timeouts so a dropped/stalled peer can never trap the lobby without a countdown.
+	if _waiting_for_init and not _init_done_peers.is_empty():
+		_init_wait_elapsed += delta
+		if _init_wait_elapsed >= INIT_DONE_TIMEOUT_SEC:
+			print("[WorldServer] INIT_DONE timeout — starting match with ready peers: ", _init_done_peers.keys())
+			_try_begin_match(true)
+	if _waiting_for_game_ready and not _ready_peers.is_empty():
+		_ready_wait_elapsed += delta
+		if _ready_wait_elapsed >= READY_WAIT_TIMEOUT_SEC:
+			print("[WorldServer] GAME_READY timeout — starting countdown with ready peers: ", _ready_peers.keys())
+			_begin_countdown_now()
+
+	if not can_process:
+		return
+	_server_tick += 1
+	_simulate_remote_players(delta)
+	if (_server_tick % SNAPSHOT_DIVISOR) == 0:
+		_broadcast_snapshots()
+	_sync_ingame_state(delta)
 
 func _process(delta: float) -> void:
-	#if Input.is_action_pressed("debug"):
-		#_game._process_game_end()
 	if can_process:
 		_simulate_remote_players_process(delta)
 
@@ -189,29 +270,77 @@ func _simulate_remote_players(delta) -> void:
 		controller.physics_tick(delta)
 
 func _broadcast_snapshots() -> void:
-	if not can_process:
+	if not can_process or _net_sync == null:
 		return
-	
-	var snapshots := { "players":_get_snapshot()}
-	for net_obj in _net_objects:
-		snapshots[net_obj.name] = net_obj.get_snapshot()
-	snapshots["roster"] = GameState.roster
-	var data = {"message" : NetCodes.Msg.SNAPSHOTS, "value" : snapshots}
-	StateHandler.send_data(data)
+
+	var ball_snap := {}
+	if is_instance_valid(ball) and ball.has_method("get_snapshot"):
+		ball_snap = ball.get_snapshot()
+
+	var player_snaps := _get_snapshot()
+	var payload := NetCodec.encode_snapshot(
+		_server_tick,
+		Time.get_ticks_msec(),
+		_reset_gen,
+		ball_snap,
+		player_snaps
+	)
+	_net_sync.send_snapshot_bin_all(payload)
 
 func _get_snapshot() -> Dictionary:
 	var snapshots := {}
-
-	for controller in controllers:  # your list of Player nodes on server
-		var snapshot := controller.get_snapshot() as Dictionary
-		snapshot["seq"] = controller.input_buffer.last_processed_seq
-		snapshots[controller.id] = snapshot
-	
-	if Input.is_action_just_pressed("jump"):
-		print("the players snapshot from the server is when jump is pressed")
-	
-	#snapshots["game_state"] = _game.current_state
+	for controller in controllers:
+		if controller.player == null or not is_instance_valid(controller.player):
+			continue
+		snapshots[controller.id] = controller.get_snapshot()
 	return snapshots
+
+func _sync_ingame_state(delta: float) -> void:
+	if _ingame_state == null or _net_sync == null:
+		return
+	var sig := [
+		_ingame_state.current_phase,
+		_ingame_state.blue_score,
+		_ingame_state.red_score,
+		_ingame_state.countdown_ms,
+		_ingame_state.is_paused,
+		_ingame_state.can_process,
+		_ingame_state.goal_scored,
+		_ingame_state.game_data.hash(),
+	]
+	if sig != _last_ingame_discrete_sig:
+		_last_ingame_discrete_sig = sig
+		_ingame_sync_accum = 0.0
+		_send_ingame_state_reliable_all()
+		return
+	_ingame_sync_accum += delta
+	if _ingame_sync_accum >= INGAME_SYNC_INTERVAL_SEC:
+		_ingame_sync_accum = 0.0
+		var snap: Dictionary = _ingame_state.get_snapshot()
+		var light := {
+			"time_left_ms": snap.get("time_left_ms", 0),
+			"countdown_ms": snap.get("countdown_ms", 0),
+		}
+		var data := {"message": NetCodes.Msg.INGAME_STATE, "value": light}
+		StateHandler.send_data(data)
+
+func _send_ingame_state_reliable_all() -> void:
+	if _ingame_state == null or _net_sync == null:
+		return
+	var val := {
+		"message": NetCodes.message.STATE,
+		"value": {"value": {"message": NetCodes.Msg.INGAME_STATE, "value": _ingame_state.get_snapshot()}},
+	}
+	_net_sync.send_data_all_reliable(val)
+
+func _send_ingame_state_reliable_to(peer_id: int) -> void:
+	if _ingame_state == null or _net_sync == null:
+		return
+	var val := {
+		"message": NetCodes.message.STATE,
+		"value": {"value": {"message": NetCodes.Msg.INGAME_STATE, "value": _ingame_state.get_snapshot()}},
+	}
+	_net_sync.send_data_id_reliable(peer_id, val)
 
 func _client_discrete_input(d: Dictionary) -> void:
 	var from_id = d.get("id")
@@ -264,12 +393,29 @@ func _client_discrete_input_logs(from_id: int, d: Dictionary) -> void:
 
 
 func _handle_ready_event(value) -> void:
-	_peers_ready += 1
-	if _peers_ready == _human_count():
-		_game.start_countdown_server()
-		if broadcast_id == -1:
-			broadcast_id = TaskScheduler.schedule(60, _broadcast_snapshots)
-		can_process = true
+	var peer_id := int(value.get("id", -1)) if value is Dictionary else -1
+	if peer_id <= 0:
+		peer_id = multiplayer.get_remote_sender_id()
+	if peer_id > 0:
+		_ready_peers[peer_id] = true
+	_check_all_game_ready()
+
+func _check_all_game_ready() -> void:
+	if not _waiting_for_game_ready:
+		return
+	if _ready_peers.size() >= _human_count():
+		_begin_countdown_now()
+
+func _begin_countdown_now() -> void:
+	if not _waiting_for_game_ready:
+		return
+	_waiting_for_game_ready = false
+	_ready_wait_elapsed = 0.0
+	_peers_ready = 0
+	_game.start_countdown_server()
+	can_process = true
+	_last_ingame_discrete_sig.clear()
+	_send_ingame_state_reliable_all()
 
 func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node, controllers) -> void:
 	for k in rosters.keys():
@@ -284,17 +430,19 @@ func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node,
 			continue
 		entry["player_id"] = peer_id
 		var node := get_node_or_null(ppath)
+		var is_bot := bool(entry.get("is_bot", false))
+		if node != null and not is_bot:
+			# Human players are stepped deterministically inside NodeController/LocalController
+			node.externally_stepped = true
 		if int(k) == multiplayer.get_unique_id():
 			var player = get_node(ppath)
 			var cam = get_node_or_null(ObjectPath.CAMERA) as Camera3D
 			cam.init(node, joystick)
 			var input_source = NodeUtils.init_input_source(self)
 			input_source.move_stick = joystick
+			input_source.process_physics_priority = -10
 			cam.shoot_drag_cancelled.connect(input_source.suppress_next_shoot_release)
 			var input_buffer = LocalInputBuffer.new(input_source)
-			# Give the buffer a reference to World so it can read and consume
-			# edge-latch action flags (jump, tackle, latch, abilities, etc.)
-			# that world.gd::_update_inputs() sets each physics tick.
 			var world := get_node_or_null("/root/World")
 			if world:
 				input_buffer.world_node = world
@@ -302,7 +450,6 @@ func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node,
 			p_controller.can_process = true
 			controllers.append(p_controller)
 		else:
-			
 			controllers.append(NodeController.new(node, peer_id, name, team, ball, SavedInputBuffer.new()))
 
 		if node != null:
@@ -310,7 +457,14 @@ func _player_controller_setup(rosters : Dictionary, ball : Node, joystick: Node,
 
 
 func _on_peer_left(id : int) -> void:
-	pass
+	if not player_to_remove.has(id):
+		player_to_remove.append(id)
+	_init_done_peers.erase(id)
+	_ready_peers.erase(id)
+	if _waiting_for_init:
+		_try_begin_match()
+	elif _waiting_for_game_ready:
+		_check_all_game_ready()
 
 func _on_all_peers_left() -> void:
 	print("all peers has lleft has been called in the world server")
@@ -329,8 +483,14 @@ func _on_game_end(game_end_data) -> void:
 		SessionManager.change_state(NetCodes.States.LOBBY)
 
 func _on_game_reset(game_data) -> void:
+	# Increment reset generation so all clients clear interpolation buffers and snap cleanly.
+	_reset_gen = (_reset_gen + 1) & 0xFFFF
+	game_data["reset_gen"] = _reset_gen
 	# Every reset (kickoff and after each goal) collects a fresh set of GAME_READYs.
 	_peers_ready = 0
+	_ready_peers.clear()
+	_waiting_for_game_ready = true
+	_ready_wait_elapsed = 0.0
 	_network_endpoint.rpc(NetCodes.Rpc.INPUT_STREAM, NetCodes.Msg.GAME_BEGIN, game_data)
 	if _is_also_player:
 		_client_game.start_game(game_data)
@@ -362,13 +522,13 @@ func _debug_data(roster: Dictionary, ingame: Node, ball_scene: Node, blue_spawns
 
 
 func _exit_tree():
-	TaskScheduler.cancel(broadcast_id)
+	if _net_sync != null:
+		_net_sync.clear_server_handlers()
+	if broadcast_id != -1:
+		TaskScheduler.cancel(broadcast_id)
 
 func get_local_controller() -> LocalController:
 	return p_controller
-
-func _quantize(value: float, range: float) -> int:
-	return int(clampf(value / range, -1.0, 1.0) * 32767.0)
 
 func _get_latest_input(inputs: Array) -> Dictionary:
 	return inputs.reduce(func(a, b):

@@ -76,9 +76,7 @@ func _update_inputs() -> void:
 		 
 		latch_edge_latched = true
 	if Input.is_action_just_pressed("assist_pass") and not assist_pass_edge_latched:
-		
 		if _pass_cd_local <= 0.0:
-			print("CAPPPPPPPPPPP!!!!!!+")
 			assist_pass_edge_latched = true
 
 		# --- Ability inputs (edge-latched like everything else) ---
@@ -86,8 +84,7 @@ func _update_inputs() -> void:
 		ability_toggle_edge_latched = true
 
 	if Input.is_action_just_pressed("ability_action1") and not ability_a1_edge_latched:
-		ability_a1_edge_latched = true	
-		print("WORLD: ability_action1 pressed")
+		ability_a1_edge_latched = true
 
 	if Input.is_action_just_pressed("ability_action3") and not ability_a3_edge_latched:
 		ability_a3_edge_latched = true

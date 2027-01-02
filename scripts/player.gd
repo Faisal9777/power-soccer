@@ -132,6 +132,10 @@ var _pitch_delta_accum := 0.0
 var _yaw_abs: float = 0.0
 var _pitch_abs: float = 0.0
 var _is_frozen := true
+var externally_stepped := false
+var _floor_hint_active := false
+var _floor_hint_value := false
+var _cached_scene_ball: RigidBody3D = null
 const SELF_LAYER_UI := RenderLayers.PLAYER_SELF
 const SELF_LAYER_MASK := RenderLayers.PLAYER_SELF_MASK
 const WORLD_LAYER_MASK := 1 << 0
@@ -264,15 +268,12 @@ var _net := {
 	"ability_action1": false,
 	"ability_action2": false,
 	"ability_action3": false,
+	"move_magnitude": 1.0,
+	"seq": -1,
 }
 
 
 func apply_net_input(d: Dictionary) -> void:
-	# SERVER ONLY: called by world.gd before simulate_server()
-	if d.get("assist_pass_pressed", false):
-		var who := "SERVER" if multiplayer.is_server() else "CLIENT"
-		print("PLAYER GOT assist_pass_pressed! who=", who)
-	
 	for k in _net.keys():
 		if d.has(k):
 			_net[k] = d[k]
@@ -338,41 +339,183 @@ func get_yaw() -> Dictionary:
 	return {"yaw_delta" : yaw_delta, "pitch_delta" : pitch_delta}
 
 
-# player.gd — get_snapshot()
+func _resolve_scene_ball() -> RigidBody3D:
+	if _cached_scene_ball != null and is_instance_valid(_cached_scene_ball):
+		return _cached_scene_ball
+	_cached_scene_ball = get_tree().get_first_node_in_group("ball") as RigidBody3D
+	return _cached_scene_ball
+
 func get_snapshot() -> Dictionary:
-	var snapshot := {
-			"global_tansform" : global_transform,
-			"pos" : global_position,
-			"vel": velocity,
-			"is_frozen" : _is_frozen,
-			"owner_peer_id" : owner_peer_id,
-			"aim_active" : aim_active,
-			"charge" : _charge,
-			"stamina" : _stamina,
-			"current_ball_path" : current_ball_path,
-			"tackle_cd_ui" : tackle_cd_ui,
-			"ability_id" : ability_id,
-			"aim_pivot" : aim_pivot.rotation
-		}
-	return snapshot
-	
+	var has_ball := current_ball != null and is_instance_valid(current_ball)
+	var pivot_pitch := aim_pivot.rotation.x if is_instance_valid(aim_pivot) else 0.0
+	return {
+		"global_transform": global_transform,
+		"pos": global_position,
+		"vel": velocity,
+		"is_frozen": _is_frozen,
+		"owner_peer_id": owner_peer_id,
+		"aim_active": aim_active,
+		"using_sprint": _using_sprint,
+		"charge": _charge,
+		"stamina": _stamina,
+		"has_current_ball": has_ball,
+		"ball_latched": ball_latched,
+		"latch_mode_active": latch_mode_active,
+		"tackle_active": tackle_active,
+		"tackle_phasing": _tackle_phasing,
+		"tackle_velocity": tackle_velocity,
+		"tackle_time_left": tackle_time_left,
+		"tackle_steal_left": _tackle_steal_left,
+		"external_pull_active": _external_pull_active,
+		"external_pull_to": _external_pull_to,
+		"external_pull_speed": _external_pull_speed,
+		"external_pull_stop_dist": _external_pull_stop_dist,
+		"air_momentum_keep_left": _air_momentum_keep_left,
+		"on_floor": is_on_floor(),
+		"cd_jump": float(_cooldowns["jump"]),
+		"cd_shoot": float(_cooldowns["shoot"]),
+		"cd_tackle": float(_cooldowns["tackle"]),
+		"cd_move": float(_cooldowns["move"]),
+		"cd_assist_pass": float(_cooldowns["assist_pass"]),
+		"tackle_cd_ui": tackle_cd_ui,
+		"assist_pass_cd_ui": assist_pass_cd_ui,
+		"ability_mode_active": ability_mode_active,
+		"aim_pivot_pitch": pivot_pitch,
+	}
+
 func apply_snapshot(snap: Dictionary) -> void:
-	velocity = snap["vel"]
-	var yaw := snap.get("yaw", 0) as float
-	var pitch := snap.get("pitch", 0) as float
-	
-	_is_frozen = snap["is_frozen"]
+	# Used for REMOTE players (driven by RemotePlayerReplicator interpolation).
+	if snap.has("vel"):
+		velocity = snap["vel"]
+	var yaw := float(snap.get("yaw", rotation.y))
+	var pitch := float(snap.get("pitch", 0.0))
+	if snap.has("is_frozen"):
+		_is_frozen = bool(snap["is_frozen"])
+	if snap.has("global_transform"):
+		global_transform = snap["global_transform"]
+	elif snap.has("pos"):
+		global_position = snap["pos"]
 	set_look_rotation(yaw, pitch)
-	global_transform = snap["global_tansform"]
-	owner_peer_id = snap["owner_peer_id"]
-	aim_active = snap["aim_active"]
-	_charge = snap["charge"]
-	_stamina = snap["stamina"]
-	current_ball_path = snap["current_ball_path"]
-	tackle_cd_ui = snap["tackle_cd_ui"]
-	ability_id = snap["ability_id"]
-	if snap["aim_pivot"]:	
-		aim_pivot.rotation = snap["aim_pivot"]
+	if is_instance_valid(aim_pivot) and snap.has("aim_pivot_pitch"):
+		aim_pivot.rotation.x = float(snap["aim_pivot_pitch"])
+	if snap.has("owner_peer_id"):
+		owner_peer_id = int(snap["owner_peer_id"])
+	if snap.has("aim_active"):
+		aim_active = bool(snap["aim_active"])
+	if snap.has("charge"):
+		_charge = float(snap["charge"])
+	if snap.has("stamina"):
+		_stamina = float(snap["stamina"])
+	if snap.has("ball_latched"):
+		ball_latched = bool(snap["ball_latched"])
+	if snap.has("tackle_active"):
+		tackle_active = bool(snap["tackle_active"])
+	if snap.has("tackle_cd_ui"):
+		tackle_cd_ui = float(snap["tackle_cd_ui"])
+	if snap.has("assist_pass_cd_ui"):
+		assist_pass_cd_ui = float(snap["assist_pass_cd_ui"])
+	if snap.has("has_current_ball"):
+		if bool(snap["has_current_ball"]):
+			var b := _resolve_scene_ball()
+			current_ball = b
+			current_ball_path = b.get_path() if b != null else NodePath("")
+		else:
+			current_ball = null
+			current_ball_path = NodePath("")
+
+func apply_authoritative_state(snap: Dictionary) -> void:
+	# Used for LOCAL player reconciliation before replaying unacked inputs.
+	# Intentionally does NOT overwrite local camera look_yaw / look_pitch.
+	if snap.has("pos"):
+		global_position = snap["pos"]
+	elif snap.has("global_transform"):
+		global_position = (snap["global_transform"] as Transform3D).origin
+	if snap.has("vel"):
+		velocity = snap["vel"]
+	if snap.has("is_frozen"):
+		_is_frozen = bool(snap["is_frozen"])
+	if snap.has("aim_active"):
+		aim_active = bool(snap["aim_active"])
+	if snap.has("using_sprint"):
+		_using_sprint = bool(snap["using_sprint"])
+	if snap.has("charge"):
+		_charge = float(snap["charge"])
+	if snap.has("stamina"):
+		_stamina = float(snap["stamina"])
+	if snap.has("ball_latched"):
+		ball_latched = bool(snap["ball_latched"])
+	if snap.has("latch_mode_active"):
+		latch_mode_active = bool(snap["latch_mode_active"])
+	if snap.has("tackle_active"):
+		tackle_active = bool(snap["tackle_active"])
+	if snap.has("tackle_velocity"):
+		tackle_velocity = snap["tackle_velocity"]
+	if snap.has("tackle_time_left"):
+		tackle_time_left = float(snap["tackle_time_left"])
+	if snap.has("tackle_steal_left"):
+		_tackle_steal_left = float(snap["tackle_steal_left"])
+	if snap.has("tackle_phasing"):
+		if bool(snap["tackle_phasing"]):
+			_enter_tackle_phasing()
+		else:
+			_exit_tackle_phasing()
+	if snap.has("external_pull_active"):
+		_external_pull_active = bool(snap["external_pull_active"])
+		_external_pull_to = snap.get("external_pull_to", Vector3.ZERO)
+		_external_pull_speed = float(snap.get("external_pull_speed", 0.0))
+		_external_pull_stop_dist = float(snap.get("external_pull_stop_dist", 1.2))
+	if snap.has("air_momentum_keep_left"):
+		_air_momentum_keep_left = float(snap["air_momentum_keep_left"])
+	if snap.has("on_floor"):
+		_floor_hint_active = true
+		_floor_hint_value = bool(snap["on_floor"])
+	_cooldowns["jump"] = float(snap.get("cd_jump", 0.0))
+	_cooldowns["shoot"] = float(snap.get("cd_shoot", 0.0))
+	_cooldowns["tackle"] = float(snap.get("cd_tackle", 0.0))
+	_cooldowns["move"] = float(snap.get("cd_move", 0.0))
+	_cooldowns["assist_pass"] = float(snap.get("cd_assist_pass", 0.0))
+	if snap.has("tackle_cd_ui"):
+		tackle_cd_ui = float(snap["tackle_cd_ui"])
+	if snap.has("assist_pass_cd_ui"):
+		assist_pass_cd_ui = float(snap["assist_pass_cd_ui"])
+	if snap.has("ability_mode_active"):
+		var new_ab := bool(snap["ability_mode_active"])
+		if new_ab != ability_mode_active:
+			ability_mode_active = new_ab
+			_emit_ability_ui()
+	if snap.has("has_current_ball"):
+		if bool(snap["has_current_ball"]):
+			var b := _resolve_scene_ball()
+			current_ball = b
+			current_ball_path = b.get_path() if b != null else NodePath("")
+		else:
+			current_ball = null
+			current_ball_path = NodePath("")
+
+func reset_motion_state() -> void:
+	velocity = Vector3.ZERO
+	_pre_move_vel = Vector3.ZERO
+	tackle_active = false
+	tackle_time_left = 0.0
+	tackle_velocity = Vector3.ZERO
+	_tackle_steal_left = 0.0
+	_tackle_has_stolen = false
+	_exit_tackle_phasing()
+	_external_pull_active = false
+	_external_pull_to = Vector3.ZERO
+	_external_pull_speed = 0.0
+	_air_momentum_keep_left = 0.0
+	_charge = 0.0
+	_using_sprint = false
+	_floor_hint_active = false
+	for k in _cooldowns.keys():
+		_cooldowns[k] = 0.0
+	if ball_latched and multiplayer.is_server():
+		latch_mode_active = false
+		_unlatch_ball_server()
+	else:
+		ball_latched = false
+		latch_mode_active = false
 
 
 func get_visual_node() -> Node:
@@ -478,7 +621,9 @@ func handle_movement(inp, delta, apply_prediction_gravity: bool = false) -> void
 		)
 
 func stop_replication() -> void:
-	$MultiplayerSynchronizer.public_visibility = false
+	var sync := get_node_or_null("MultiplayerSynchronizer")
+	if sync != null:
+		sync.public_visibility = false
 
 func _mark_self_layer_recursive(n: Node) -> void:
 	for ch in n.get_children():
@@ -589,11 +734,9 @@ func _client_side_setup() -> void:
 	physics_interpolation_mode = Node3D.PHYSICS_INTERPOLATION_MODE_ON
 
 func _physics_process(delta: float) -> void:
-	#if Input.is_action_pressed("debug"):
-		#print("hellllo from player.gd line 576")
-	#_local_physics_process(delta)
-		# Approach #2: only the SERVER simulates gameplay.
 	if !multiplayer.is_server():
+		return
+	if externally_stepped:
 		return
 	simulate_server(delta)
 
@@ -732,9 +875,184 @@ func _local_process(delta: float) -> void:
 
 
 func _update_charge_ui_from_replication() -> void:
-	# _charge here is replicated from the server via MultiplayerSynchronizer
 	_charge_bar.value = _charge * 100.0
 	_charge_bar.visible = _charge > 0.001 or _net["shoot_down"]
+
+func step_simulation(delta: float, is_prediction: bool = false, is_replay: bool = false) -> void:
+	_air_momentum_keep_left = maxf(0.0, _air_momentum_keep_left - delta)
+
+	if not is_prediction:
+		_handle_latch_mode_server(delta)
+		if current_ball_path:
+			_resolve_ball()
+		_handle_assist_pass_server()
+	else:
+		if bool(_net.get("latch_toggle", false)):
+			_net["latch_toggle"] = false
+
+	# External pull overrides normal movement (single move_and_slide)
+	if _external_pull_active:
+		var to := _external_pull_to - global_position
+		var dist := to.length()
+		if dist <= _external_pull_stop_dist:
+			clear_external_pull()
+		else:
+			var dir: Vector3 = to / maxf(dist, 0.001)
+			velocity.x = dir.x * _external_pull_speed
+			velocity.z = dir.z * _external_pull_speed
+			apply_gravity(delta)
+			move_and_slide()
+			_floor_hint_active = false
+			_update_cooldowns(delta)
+			return
+
+	apply_gravity(delta)
+
+	var input_dir := _get_input_dir_server()
+	var mvx := float(_net.get("mvx", 0.0))
+	var mvz := float(_net.get("mvz", 0.0))
+	var has_movement := Vector2(mvx, mvz).length() > 0.01
+	var want_sprint := _btn_down("sprint")
+
+	_using_sprint = (not _is_frozen) and want_sprint and has_movement and _stamina > stamina_min_to_sprint
+
+	_pre_move_vel = velocity
+	_update_cooldowns(delta)
+
+	if is_prediction:
+		_update_charge_predict(delta)
+	else:
+		_update_charge_server(delta)
+
+	if not _is_frozen:
+		if tackle_active:
+			_update_tackle_server(delta)
+			_floor_hint_active = false
+			_update_stamina_server(delta)
+			if not is_prediction:
+				_update_latched_ball_server(delta)
+				_handle_ability_mode_server()
+				if ability_mode_active and _ability:
+					_ability.server_tick(self, delta)
+			return
+		var can_tackle_floor := (not tackle_require_floor) or _is_grounded_for_sim()
+		if can_tackle_floor and bool(_net.get("tackle_pressed", false)) and _cooldowns["tackle"] <= 0.0:
+			_start_tackle_server(is_prediction)
+			if tackle_active:
+				_update_tackle_server(delta)
+				_floor_hint_active = false
+				_update_stamina_server(delta)
+				if not is_prediction:
+					_update_latched_ball_server(delta)
+					_handle_ability_mode_server()
+				return
+
+	if not is_prediction:
+		_handle_ability_mode_server()
+		if ability_mode_active and _ability:
+			_ability.server_tick(self, delta)
+			if _ability.server_movement_override(self, delta):
+				_using_sprint = false
+				_update_stamina_server(delta)
+				_update_latched_ball_server(delta)
+				return
+
+	if not _is_frozen:
+		if _cooldowns["jump"] == 0.0:
+			_handle_jump_server()
+		if not is_prediction:
+			_handle_kick_action_server()
+		else:
+			_handle_shoot_predict(is_replay)
+		if _cooldowns["move"] == 0.0:
+			_move_server(input_dir, delta, _using_sprint, float(_net.get("move_magnitude", 1.0)))
+		_floor_hint_active = false
+	else:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		_floor_hint_active = false
+
+	_update_stamina_server(delta)
+	if not is_prediction:
+		_update_latched_ball_server(delta)
+
+func _is_grounded_for_sim() -> bool:
+	if _floor_hint_active:
+		return _floor_hint_value
+	return is_on_floor() or (ground_ray != null and ground_ray.is_colliding())
+
+func _update_charge_predict(delta: float) -> void:
+	var down := _btn_down("shoot")
+	if down and charge_time_to_max > 0.0:
+		_charge = minf(1.0, _charge + charge_rate_mul * (delta / charge_time_to_max))
+	else:
+		_charge = maxf(0.0, _charge - charge_decay_speed * delta)
+
+func _handle_shoot_predict(is_replay: bool) -> void:
+	if _cooldowns["shoot"] != 0.0:
+		return
+	if not _btn_just_released("shoot"):
+		return
+	if _charge <= 0.0:
+		return
+	if not aim_active:
+		return
+	var b := current_ball if (current_ball != null and is_instance_valid(current_ball)) else _resolve_scene_ball()
+	if b == null or not is_instance_valid(b):
+		return
+
+	if not is_replay and b.has_method("start_predicted_kick"):
+		var J := _compute_predicted_kick_impulse(b)
+		if J.length_squared() > 1e-6:
+			var dv := J / maxf(b.mass, 0.001)
+			b.start_predicted_kick(dv, int(_net.get("seq", -1)), owner_peer_id)
+
+	_cooldowns["shoot"] = shoot_cooldown
+	_charge = 0.0
+
+func _compute_predicted_kick_impulse(b: RigidBody3D) -> Vector3:
+	var q: float = clampf(_charge, 0.0, 1.0)
+	var strength: float = kick_force * pow(q, 2.0)
+	if _net.get("rmb") and typeof(_net.get("aim_position")) == TYPE_TRANSFORM3D:
+		var C: Vector3 = b.global_transform.origin
+		var R: float = _get_ball_radius(b)
+		var axf: Transform3D = _net["aim_position"]
+		var ro: Vector3 = axf.origin
+		var rd: Vector3 = (-axf.basis.z).normalized()
+		var oc: Vector3 = ro - C
+		var bq: float = 2.0 * rd.dot(oc)
+		var cq: float = oc.dot(oc) - R * R
+		var disc: float = bq * bq - 4.0 * cq
+		var hit_point: Vector3 = Vector3.ZERO
+		if disc >= 0.0:
+			var sd: float = sqrt(disc)
+			var t1: float = (-bq - sd) * 0.5
+			var t2: float = (-bq + sd) * 0.5
+			var t: float = t1 if t1 > 0.0 else (t2 if t2 > 0.0 else -1.0)
+			if t > 0.0:
+				hit_point = ro + rd * t
+		if hit_point == Vector3.ZERO:
+			var t_closest: float = maxf(-rd.dot(oc), 0.0)
+			var closest: Vector3 = ro + rd * t_closest
+			var dir_to: Vector3 = closest - C
+			if dir_to == Vector3.ZERO:
+				dir_to = ro - C
+			hit_point = C + dir_to.normalized() * R
+		return (C - hit_point).normalized() * strength
+
+	var base_dir := _get_shoot_direction_server()
+	if base_dir.length_squared() < 0.0001:
+		return Vector3.ZERO
+	base_dir = base_dir.normalized()
+	var C2 := b.global_transform.origin
+	var pivot := get_node_or_null("AimPivot") as Node3D
+	var pivot_pos: Vector3 = pivot.global_transform.origin if is_instance_valid(pivot) else global_transform.origin
+	var front: Vector3 = (pivot_pos - C2).normalized()
+	var az := float(_net.get("aim_az", 0.0))
+	var el := float(_net.get("aim_el", 0.0))
+	var curve_rot: Basis = _aim_orbit_basis(front, az, el)
+	var contact_dir: Vector3 = (curve_rot * (-base_dir)).normalized()
+	return (-contact_dir) * strength
 
 func simulate_server(delta: float) -> void:
 	_air_momentum_keep_left = maxf(0.0, _air_momentum_keep_left - delta)
@@ -772,8 +1090,6 @@ func simulate_server(delta: float) -> void:
 
 	var mvx := float(_net.get("mvx", 0.0))
 	var mvz := float(_net.get("mvz", 0.0))
-	if Input.is_action_pressed("debug"):
-			print("simullate server in the player")
 
 	var has_movement := Vector2(mvx, mvz).length() > 0.01
 	var want_sprint := _btn_down("sprint")
@@ -1047,9 +1363,8 @@ func _move_server(input_dir: Vector3, delta: float, is_sprinting : bool, move_ma
 	move_and_slide()
 
 func _handle_jump_server() -> void:
-	var grounded := is_on_floor() or (ground_ray and ground_ray.is_colliding())
+	var grounded := _is_grounded_for_sim()
 	if grounded and _btn_just_pressed("jump") and _cooldowns["jump"] == 0.0 and _can_perform("jump", stamina_min_to_jump):
-		print("applyiing jump from the player")
 		velocity.y = jump_velocity
 		_cooldowns["jump"] = jump_cooldownn
 
@@ -1073,7 +1388,7 @@ func _handle_dribble_server() -> void:
 	#if not _can_perform("dribble", stamina_min_to_dribble): return
 	var mvx := float(_net["mvx"])
 	var mvz := float(_net["mvz"])
-	if mvx + mvz == 0 or not _can_perform("dribble", stamina_min_to_dribble): return 
+	if (mvx == 0 and mvz == 0) or not _can_perform("dribble", stamina_min_to_dribble): return
 	if mvx < -0.2:
 		perform_dribble_server(-1); _cooldowns["shoot"] = dribble_cooldown
 	elif mvx > 0.2:
@@ -1130,10 +1445,6 @@ func perform_dribble_server(direction: int) -> void:
 	current_ball.apply_impulse(J, local_contact)
 
 func _handle_shoot_server() -> void:
-
-	if !_btn_just_released("shoot"):
-		return
-
 	if !_btn_just_released("shoot"):
 		return
 
@@ -1232,6 +1543,9 @@ func _kick_at_contact_server_arrow() -> void:
 	var R: float = _get_ball_radius(current_ball)
 
 	# Ray from the aim arrow (forward is -Z after look_at)
+	if typeof(_net.get("aim_position")) != TYPE_TRANSFORM3D:
+		_kick_at_contact_server()
+		return
 	var axf: Transform3D = _net["aim_position"]
 	var ro: Vector3 = axf.origin
 	var rd: Vector3 = (-axf.basis.z).normalized()
@@ -1338,10 +1652,11 @@ func _handle_tackle_input_server(delta: float) -> void:
 	if can_perform and _cooldowns["tackle"] <= 0.0: 
 		_start_tackle_server()
 		
-func _start_tackle_server() -> void:
+func _start_tackle_server(is_prediction: bool = false) -> void:
 	var fwd := Vector3.ZERO
 
-	_resolve_ball()
+	if not is_prediction:
+		_resolve_ball()
 	if aim_active and current_ball != null and is_instance_valid(current_ball):
 		var to_ball := current_ball.global_transform.origin - global_transform.origin
 		to_ball.y = 0.0
@@ -1371,8 +1686,6 @@ func _start_tackle_server() -> void:
 	if not _can_perform("tackle", stamina_tackle_cost + tackle_cost_mul * slide_speed):
 		return
 
-	# ✅ APPLY COOLDOWN HERE
-	#_cooldowns["tackle"] = tackle_cooldown_dur
 	tackle_cd_ui = tackle_cooldown_dur
 	tackle_time_left = lerpf(tackle_dur_min, tackle_dur_max, w_dur)
 	tackle_active = true
@@ -1406,8 +1719,14 @@ func _update_tackle_server(delta: float) -> void:
 
 # Call when tackle begins and you decide to latch
 func _latch_ball_server(ball: RigidBody3D) -> void:
-	if ball == null:
+	if ball == null or ball == _latched_ball:
 		return
+	if !tackle_active:
+		for n in get_tree().get_nodes_in_group("players"):
+			var holder := n as Player
+			if holder != null and holder._latched_ball == ball:
+				return # only a tackle can take a held ball
+	_release_latch_for_shot(ball)
 	current_ball = ball
 	current_ball_path = ball.get_path()
 	aim_active = true
@@ -1810,6 +2129,8 @@ func _get_ball_radius(ball: RigidBody3D) -> float:
 func _is_aiming() -> bool:
 	if not aim_active:
 		return false
+	if multiplayer.multiplayer_peer != null and multiplayer.is_server() and not _is_local_owner():
+		return bool(_net.get("rmb", false))
 	if is_mobile:
 		return is_instance_valid(aim_joystick) and aim_joystick.is_active
 	return Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
@@ -1845,10 +2166,10 @@ func _on_tackle_field_body_entered(body: Node) -> void:
 	if !multiplayer.is_server():
 		return
 
-	# ✅ STEAL ONLY INSIDE THE HIT WINDOW
-	if tackle_active and _tackle_steal_left > 0.0 and !_tackle_has_stolen:
+	# A slide can steal throughout its active duration, once per tackle.
+	if tackle_active and !_tackle_has_stolen and body is Player:
 		var victim := body as Player
-		if victim == null or victim == self:
+		if victim == self:
 			return
 
 		# Victim must be holding a latched ball

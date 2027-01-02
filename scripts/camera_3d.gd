@@ -52,6 +52,8 @@ var _is_frozen := false
 @export var front_is_plus_z: bool = true
 var is_debugging := false
 func _ready() -> void:
+	# Run after LocalViewProxy (process_priority = -10) so camera reads current-frame position
+	process_priority = 0
 	_target = get_node_or_null(target_path)
 	_target_ball = get_node_or_null("Ball")
 	activate()
@@ -400,9 +402,13 @@ func _apply_rotation(delta: float) -> void:
 		fwd_3d
 	)
 
-	var t := 1.0 - exp(-follow_speed * delta)
-
-	global_position = global_position.lerp(desired_pos, t)
+	if distance <= 0.05:
+		# First-person: lock directly to LocalViewProxy (which already handles physics
+		# interpolation + smooth reconciliation error decay) for zero sluggish camera lag.
+		global_position = desired_pos
+	else:
+		var t := 1.0 - exp(-follow_speed * delta)
+		global_position = global_position.lerp(desired_pos, t)
 
 	look_at(
 		global_position + fwd_3d,
@@ -442,6 +448,9 @@ func _compute_desired_camera_position(target_transform: Transform3D, fwd_3d: Vec
 		target_transform.origin
 		+ Vector3(0.0, height, 0.0)
 	)
+
+	if distance <= 0.05:
+		return focus
 
 	var fwd_xz := Vector3(
 		fwd_3d.x,

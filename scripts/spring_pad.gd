@@ -62,6 +62,9 @@ func _launch_body(body: Node, dir: Vector3) -> void:
 
 	if body is RigidBody3D:
 		var rb := body as RigidBody3D
+		# Do not locally launch frozen client-proxy rigid bodies (server is authoritative).
+		if rb.freeze:
+			return
 		var mass : float = max(rb.mass, 0.001)
 		rb.apply_impulse(dir * launch_speed * mass)
 		return

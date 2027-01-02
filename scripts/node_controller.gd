@@ -12,6 +12,7 @@ func get_snapshot() -> Dictionary:
 	player_data["yaw"] = look_yaw
 	player_data["pitch"] = look_pitch
 	player_data["node_id"] = id
+	player_data["seq"] = input_buffer.last_processed_seq if (player != null and not player.is_in_group("bots")) else -1
 	return player_data
 
 func get_state() -> Dictionary:
@@ -22,23 +23,30 @@ func set_state(data) -> void:
 		input_buffer.seq = data.get("starting_seq")
 
 func process_input(delta):
+	if player == null or not is_instance_valid(player):
+		return
+	# Bots drive themselves in bot._physics_process(); never double-step them here.
+	if player.is_in_group("bots"):
+		return
 	if GameState.is_paused:
 		return
-	var input = _generate_input()
-	if input.is_empty():
-		return
-	
-	#if input.get("debug") and input.get("jump_pressed"):
-		#print("for the seq: ", input.get("seq"), " jump pressed: ", input.get("jump_pressed"))
-	
-	_apply_inputs(input, delta)
+
+	var drain_count := 1
+	if input_buffer is SavedInputBuffer:
+		drain_count = (input_buffer as SavedInputBuffer).get_drain_count()
+
+	for _step in range(drain_count):
+		var input = _generate_input()
+		if input.is_empty():
+			return
+		_apply_inputs(input, delta)
 
 func reset() -> void:
 	input_buffer.reset()
 
 func freeze(toggle) -> void:
 	super.freeze(toggle)
-	if player and player.is_in_group("bots"):
+	if player:
 		player.freeze(toggle)
 
 func _init(p_player, pid, p_name, p_team, ball, i_buffer : InputBuffer):
@@ -49,34 +57,36 @@ func _init(p_player, pid, p_name, p_team, ball, i_buffer : InputBuffer):
 func physics_tick(delta: float) -> void:
 	process_input(delta)
 
-
-func _apply_inputs(input, delta) -> void:
-	# With no newly queued command, preserve the last accepted facing rather than
-	# interpreting an empty packet gap as an explicit yaw/pitch of zero.
+func _apply_inputs(input, delta, is_prediction: bool = false, is_replay: bool = false) -> void:
+	if player == null or not is_instance_valid(player):
+		return
 	var p_input = _get_player_input(input)
-	input.merge(p_input)
-	if not is_frozen:
-		# The server applies gravity in Player.simulate_server(); a predicting client
-		# must apply the same movement-only gravity step here.
-		player.handle_movement(p_input, delta, not player.get_tree().get_multiplayer().is_server())
-	if not input.is_empty():
+	input.merge(p_input, true)
+
+	# Ensure yaw/pitch are ALWAYS set BEFORE movement executes so server,
+	# live prediction, and reconciliation replay compute identical directions.
+	var cmd_yaw := float(input.get("yaw", look_yaw))
+	var cmd_pitch := float(input.get("pitch", look_pitch))
+	if input.has("yaw") or input.has("pitch"):
+		player.set_look_rotation(cmd_yaw, cmd_pitch)
+	else:
 		player.set_look_rotation(look_yaw, look_pitch)
-		# On the listen-server, simulate_server() reads actions from player._net.
-		# Feed the input dict into _net so actions (jump, shoot, tackle, latch, etc.)
-		# are processed on the same tick they arrive from LocalInputBuffer.
-		player.apply_net_input(input)
-	#if GameState.is_dedicated:
-		#print("node controller, applied input in the server for the player: ", id, " of the seq; ", input.get("seq"))
+
+	if not input.has("cam_yaw"):
+		input["cam_yaw"] = cmd_yaw
+
+	player.apply_net_input(input)
+	player.step_simulation(delta, is_prediction, is_replay)
 
 func _generate_input() -> Dictionary:
 	var input = input_buffer.get_input()
-	_generate_facing_direction_with_input(input)
+	if not input.is_empty():
+		_generate_facing_direction_with_input(input)
 	return input
 
 func _get_player_input(input) -> Dictionary:
 	var mov_input = _get_player_movement(input)
 	return mov_input
-
 
 func _get_player_movement(input) -> Dictionary:
 	var mvx: float = (
@@ -93,9 +103,12 @@ func _get_player_movement(input) -> Dictionary:
 		"mvx": mvx,
 		"mvz": mvz,
 		"sprint": bool(input.get("sprint", false)),
-		"move_magnitude": clampf(float(input.get("move_magnitude", 1.0)), 0.0, 1.0)
+		"move_magnitude": clampf(float(input.get("move_magnitude", 1.0)), 0.0, 1.0),
+		"yaw": float(input.get("yaw", look_yaw)),
 	}
 
 func _generate_facing_direction_with_input(input) -> void:
-	look_yaw = input.get("yaw", 0)
-	look_pitch = input.get("pitch", 0)
+	if input.has("yaw"):
+		look_yaw = float(input["yaw"])
+	if input.has("pitch"):
+		look_pitch = clampf(float(input["pitch"]), min_pitch, max_pitch)

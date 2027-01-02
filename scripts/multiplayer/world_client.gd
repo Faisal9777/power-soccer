@@ -1,4 +1,7 @@
 extends Node
+const NetCodec := preload("res://scripts/multiplayer/net_codec.gd")
+const NetClock := preload("res://scripts/multiplayer/net_clock.gd")
+
 var GameClient := load("res://scripts/multiplayer/game_client.gd")
 
 signal local_controller_created
@@ -54,12 +57,14 @@ var _remote_buf: Dictionary[int, Array] = {}
 
 var _my_id: int = -1
 var _fixed_dt: float = 1.0 / 60.0
-const POS_RANGE := 150.0
-const VEL_RANGE := 30.0
-const ANGLE_RANGE := PI
+var _net_clock: NetClock = NetClock.new()
+var _net_sync: Node = null
+var _ping_accum: float = 0.0
+var _startup_pings_left: int = 5
+var _last_reset_gen: int = -1
 
-var debug_input_length := 1
-
+const PING_INTERVAL_SEC: float = 0.5
+const STARTUP_PING_INTERVAL_SEC: float = 0.1
 
 @onready var _network_endpoint: Node = get_parent()
 
@@ -71,7 +76,11 @@ func process_input(cmd: Dictionary, peer_id : int) -> void:
 
 func process_input_dictionary(msg : int, value : Dictionary) -> void:
 	if msg == NetCodes.Msg.GAME_BEGIN:
-		_game.on_game_ready.connect(_on_game_ready)
+		if _game == null:
+			return
+		_handle_reset_message(value)
+		if not _game.on_game_ready.is_connected(_on_game_ready):
+			_game.on_game_ready.connect(_on_game_ready)
 		_game.start_game(value)
 	
 	elif msg == NetCodes.Msg.INIT_BEGIN:
@@ -82,7 +91,11 @@ func process_input_dictionary(msg : int, value : Dictionary) -> void:
 	
 	elif msg == NetCodes.Msg.SNAPSHOTS:
 		_store_snapshots(value)
+	elif msg == NetCodes.Msg.INGAME_STATE:
+		if state != null and state.has_method("apply_snapshot"):
+			state.apply_snapshot(value)
 	elif msg == NetCodes.Msg.ROUND_START:
+		_handle_reset_message(value)
 		_game.start_game(value)
 	elif msg == NetCodes.state_message.CHANGE_STATE:
 		var state_info = value.get("value")
@@ -99,9 +112,14 @@ func set_players(players: Dictionary) -> void:
 func register_player(peer_id: int, player: Node) -> void:
 	_players[peer_id] = player
 
-func submit_input(input):
-	#return
-	_send_network_id(p_controller.id, NetCodes.Msg.INPUTS, input)
+func submit_input(inputs: Array, client_tick: int = 0) -> void:
+	if not _can_network or _net_sync == null or inputs.is_empty():
+		return
+	var payload := NetCodec.encode_input_batch(inputs, client_tick)
+	_net_sync.send_input_bin(payload)
+
+func get_net_clock() -> NetClock:
+	return _net_clock
 
 # ---------- Snapshot receive entry points ----------
 # Your network endpoint can forward server snapshots into either of these.
@@ -144,38 +162,77 @@ func sync_init(value):
 
 
 func _ready() -> void:
+	process_physics_priority = 0
 	StateHandler.register_state(self)
 	_my_id = multiplayer.get_unique_id()
 	var hz := float(ProjectSettings.get_setting("physics/common/physics_ticks_per_second"))
 	_fixed_dt = 1.0 / max(1.0, hz)
+	_net_sync = SessionManager.get_network_sync()
+	if _net_sync != null:
+		_net_sync.register_client_handlers(_on_snapshot_bin, _on_pong_bin)
 
+func _exit_tree() -> void:
+	if _net_sync != null:
+		_net_sync.clear_client_handlers()
+
+func _on_pong_bin(payload: PackedByteArray) -> void:
+	var pong := NetCodec.decode_pong(payload)
+	if pong.is_empty():
+		return
+	_net_clock.record_pong(int(pong["client_send_ms"]), int(pong["server_time_ms"]))
+
+func _on_snapshot_bin(payload: PackedByteArray) -> void:
+	var decoded := NetCodec.decode_snapshot(payload)
+	if decoded.is_empty():
+		return
+	_apply_binary_snapshot(decoded)
+
+func _handle_reset_message(value: Dictionary) -> void:
+	if not value.has("reset_gen"):
+		return
+	var gen := int(value["reset_gen"])
+	if gen != _last_reset_gen:
+		_last_reset_gen = gen
+		_apply_world_reset(gen)
+
+func _apply_world_reset(gen: int) -> void:
+	if is_instance_valid(ball) and ball.has_method("reset_net_buffer"):
+		ball.reset_net_buffer(gen)
+	for controller in controllers:
+		if controller == p_controller:
+			controller.on_server_reset(gen)
+		elif controller.has_method("reset_buffer"):
+			controller.reset_buffer(gen)
+
+func _apply_binary_snapshot(snap: Dictionary) -> void:
+	var server_time_ms := int(snap.get("server_time_ms", Time.get_ticks_msec()))
+	var reset_gen := int(snap.get("reset_gen", 0))
+	_net_clock.observe_snapshot(server_time_ms)
+
+	if _last_reset_gen >= 0 and reset_gen != _last_reset_gen:
+		_last_reset_gen = reset_gen
+		_apply_world_reset(reset_gen)
+	elif _last_reset_gen < 0:
+		_last_reset_gen = reset_gen
+
+	var player_snaps: Dictionary = snap.get("players", {})
+	for k in player_snaps.keys():
+		var node_id_int := int(k)
+		var c_id := ArrayUtils.find(controllers, node_id_int)
+		if c_id == -1:
+			continue
+		controllers[c_id].store_snapshot(player_snaps[k])
+
+	var ball_snap: Dictionary = snap.get("ball", {})
+	if not ball_snap.is_empty() and is_instance_valid(ball):
+		if ball.has_method("store_snapshot"):
+			var local_ack := p_controller.last_acked_seq if p_controller != null else -1
+			ball.store_snapshot(ball_snap, local_ack)
+		elif ball.has_method("apply_snapshot"):
+			ball.apply_snapshot(ball_snap)
 
 # ---------- Main loop ----------
 func _physics_process(delta: float) -> void:
-	
-	#debug start
-	if Input.is_action_pressed("debug2"):
-		debug_input_length += 1
-		print("the debug count now is: ", debug_input_length)
-	
-	#debug ends
-	
-	
-	if GameState.is_paused and p_controller != null:
-		var neutral := {
-			"mouse_delta": Vector2.ZERO,
-			"move_right": 0.0,
-			"move_left": 0.0,
-			"move_forward": 0.0,
-			"move_back": 0.0,
-			"sprint": false,
-			"rmb": false,
-			"seq": p_controller._next_input_seq
-		}
-		var value := {"inputs" : [neutral]}
-
-		submit_input(value)
-		return
 	if p_controller:
 		p_controller.physics_tick(delta)
 
@@ -185,16 +242,37 @@ func _show_game() -> void:
 
 func _on_game_ready() -> void:
 	_show_game()
-	StateHandler.send_data({"message" : NetCodes.Msg.GAME_READY, "value" : {"id" : multiplayer.get_unique_id()}})
+	_startup_pings_left = 5
+	_ping_accum = STARTUP_PING_INTERVAL_SEC
+	# Must be RELIABLE: if this drops on cloud, the server never starts the countdown
+	# and every player stays frozen at kickoff (or after a goal).
+	_send_network(NetCodes.Msg.GAME_READY, {"id" : multiplayer.get_unique_id()})
 
 func get_local_controller() -> LocalController:
 	return p_controller
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	_net_clock.update(delta)
+
+	if _net_sync != null and _can_network:
+		_ping_accum += delta
+		var interval := STARTUP_PING_INTERVAL_SEC if _startup_pings_left > 0 else PING_INTERVAL_SEC
+		if _ping_accum >= interval:
+			_ping_accum = 0.0
+			if _startup_pings_left > 0:
+				_startup_pings_left -= 1
+			_net_sync.send_ping_bin(NetCodec.encode_ping(Time.get_ticks_msec()))
+
+	var render_time_ms := _net_clock.get_render_time_ms()
+	if is_instance_valid(ball) and ball.has_method("interpolate_tick"):
+		ball.interpolate_tick(render_time_ms, delta)
+
 	if controllers and controllers.size() > 0:
 		for controller in controllers:
-			controller.process_tick(_delta)
-	#_smooth_local_visual(_delta)
+			if controller.has_method("process_tick_at"):
+				controller.process_tick_at(render_time_ms, delta)
+			else:
+				controller.process_tick(delta)
 	
 
 func _evaluate_all_phases() -> void:
@@ -202,27 +280,25 @@ func _evaluate_all_phases() -> void:
 		_resolve_players_from_roster(GameState.roster)
 		_send_network(NetCodes.Msg.INIT_DONE, {"id" : multiplayer.get_unique_id()})
 
-# ---------- Snapshot storage ----------
+# ---------- Snapshot storage (legacy Variant fallback) ----------
 func _store_snapshots(snapshots: Dictionary) -> void:
 	for net_obj in _net_objects:
 		var snap = snapshots.get(net_obj.name)
 		if snap:
-			net_obj.apply_snapshot(snap)
-	current_snapshots = snapshots.get("players")
+			if net_obj.has_method("store_snapshot"):
+				net_obj.store_snapshot(snap)
+			else:
+				net_obj.apply_snapshot(snap)
+	current_snapshots = snapshots.get("players", {})
 	for k in current_snapshots.keys():
-		var  entry = current_snapshots[k]
 		var node_id_int := int(k)
 		var c_id = ArrayUtils.find(controllers, node_id_int)
+		if c_id == -1:
+			continue
 		var controller = controllers[c_id]
 		if not controller:
 			continue
-
-		var snap: Dictionary = current_snapshots[k]
-
-		# Prefer server_tick if you add it later; fallback to last_server_seq
-		controller.store_snapshot(snap)
-	#_game.current_state = snapshots.game_state
-	GameState.roster = snapshots.get("roster")
+		controller.store_snapshot(current_snapshots[k])
 
 func _resolve_player(id, rec, scene_to_use) -> Node:
 	var world := get_parent()
@@ -264,6 +340,7 @@ func _resolve_players_from_roster(rosters) -> void:
 
 		var node := _resolve_player(node_id, entry, scene_to_use)
 		if peer_id == multiplayer.get_unique_id():
+			node.externally_stepped = true
 			var scheduler = JobScheduler.new()
 			scheduler.name = "JobScheduler"
 			add_child(scheduler)
@@ -271,11 +348,9 @@ func _resolve_players_from_roster(rosters) -> void:
 			cam.init(proxy, joystick)
 			var input_source = NodeUtils.init_input_source(self)
 			input_source.move_stick = joystick
+			input_source.process_physics_priority = -10
 			cam.shoot_drag_cancelled.connect(input_source.suppress_next_shoot_release)
 			var input_buffer = LocalInputBuffer.new(input_source)
-			# Give the buffer a reference to World so it can read and consume
-			# edge-latch action flags (jump, tackle, latch, abilities, etc.)
-			# that world.gd::_update_inputs() sets each physics tick.
 			var world := get_node_or_null("/root/World")
 			if world:
 				input_buffer.world_node = world
@@ -295,7 +370,7 @@ func _resolve_players_from_roster(rosters) -> void:
 
 func _send_network(msg, value) -> void:
 	if _can_network:
-		_network_endpoint.rpc(NetCodes.Rpc.INPUT_STREAM, msg, value)
+		_network_endpoint.rpc_id(server_peer_id, NetCodes.Rpc.INPUT_STREAM, msg, value)
 
 #func _send_network_id(sender_id, msg, inputs) -> void:
 	#
@@ -320,45 +395,3 @@ func _send_network_id(sender_id, msg, inputs) -> void:
  
 func _get_player_controller() -> PlayerController:
 	return p_controller
-
-func _dequantize(q: int, range: float) -> float:
-	return (float(q) / 32767.0) * range
-	
-func _decode_snapshots(data: PackedByteArray) -> Dictionary:
-	var buf := StreamPeerBuffer.new()
-	buf.big_endian = false
-	buf.data_array = data
-
-	var snapshots := {}
-	var server_tick := buf.get_u32()
-	var game_state := buf.get_u8()
-	var count := buf.get_u8()
-
-	for i in count:
-		var pid := buf.get_u32()
-		var flags := buf.get_u8()
-		var pos := Vector3(
-			_dequantize(buf.get_16(), POS_RANGE),
-			_dequantize(buf.get_16(), POS_RANGE),
-			_dequantize(buf.get_16(), POS_RANGE)
-		)
-		var vel := Vector3(
-			_dequantize(buf.get_16(), VEL_RANGE),
-			_dequantize(buf.get_16(), VEL_RANGE),
-			_dequantize(buf.get_16(), VEL_RANGE)
-		)
-		var yaw := _dequantize(buf.get_16(), ANGLE_RANGE)
-		var pitch := _dequantize(buf.get_16(), ANGLE_RANGE)
-		var ack_seq := buf.get_u32()
-
-		snapshots[pid] = {
-			"pos": pos, "vel": vel,
-			"is_frozen": (flags & 1) != 0,
-			"bursting": (flags & 2) != 0,
-			"yaw": yaw, "pitch": pitch,
-			"server_tick": server_tick,
-			"ack_input_seq": ack_seq,
-		}
-
-	snapshots["game_state"] = game_state
-	return snapshots
